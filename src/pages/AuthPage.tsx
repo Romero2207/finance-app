@@ -1,29 +1,20 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { DEMO_SMS_CODE, useAuth } from '../context/AuthContext'
-import { loadFirebaseConfig, saveFirebaseConfig, type FirebaseConfig } from '../lib/firebase'
 
 export function AuthPage() {
-  const { configured, register, login, user, logout, pullCloud } = useAuth()
+  const { register, login, session, logout, phoneLabel } = useAuth()
   const navigate = useNavigate()
-  const [mode, setMode] = useState<'login' | 'register' | 'cloud'>('login')
+  const [params] = useSearchParams()
+  const [mode, setMode] = useState<'login' | 'register'>(
+    params.get('mode') === 'register' ? 'register' : 'login',
+  )
   const [phone, setPhone] = useState('+7')
   const [password, setPassword] = useState('')
   const [sms, setSms] = useState('')
   const [smsSent, setSmsSent] = useState(false)
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
-  const existing = loadFirebaseConfig()
-  const [cfg, setCfg] = useState<FirebaseConfig>(
-    existing || {
-      apiKey: '',
-      authDomain: '',
-      projectId: '',
-      storageBucket: '',
-      messagingSenderId: '',
-      appId: '',
-    },
-  )
 
   async function onLogin(e: FormEvent) {
     e.preventDefault()
@@ -31,9 +22,7 @@ export function AuthPage() {
     setStatus('')
     try {
       await login(phone, password)
-      setStatus('Вход выполнен — данные подтянутся сами')
-      navigate('/')
-      window.setTimeout(() => window.location.reload(), 400)
+      navigate('/settings')
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Ошибка входа')
     } finally {
@@ -48,13 +37,12 @@ export function AuthPage() {
     try {
       if (!smsSent) {
         setSmsSent(true)
-        setStatus(`Код отправлен (пока демо: ${DEMO_SMS_CODE}). Позже будет SMS.`)
+        setStatus(`Код: ${DEMO_SMS_CODE} (позже придёт SMS)`)
         setBusy(false)
         return
       }
       await register(phone, password, sms)
-      setStatus('Аккаунт создан — можно пользоваться с ПК и телефона')
-      navigate('/')
+      navigate('/settings')
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Ошибка')
     } finally {
@@ -62,18 +50,7 @@ export function AuthPage() {
     }
   }
 
-  function onSaveCloud(e: FormEvent) {
-    e.preventDefault()
-    if (!cfg.apiKey || !cfg.projectId || !cfg.appId) {
-      setStatus('Заполните apiKey, projectId, appId')
-      return
-    }
-    saveFirebaseConfig(cfg)
-    setStatus('Firebase сохранён — обновите страницу')
-    setTimeout(() => window.location.reload(), 600)
-  }
-
-  if (user) {
+  if (session) {
     return (
       <>
         <header className="page-head">
@@ -84,29 +61,20 @@ export function AuthPage() {
           <span style={{ width: 40 }} />
         </header>
         <div className="sheet">
-          <p className="hint" style={{ marginTop: 0 }}>
-            Вы вошли: {user.email?.replace('@svodka.local', '')}
-          </p>
-          <div className="btn-stack">
-            <button
-              type="button"
-              className="btn"
-              onClick={async () => {
-                const cloud = await pullCloud()
-                if (!cloud) {
-                  setStatus('В облаке пока пусто — данные уйдут при следующем сохранении')
-                  return
-                }
-                localStorage.setItem('svodka-data-v1', JSON.stringify(cloud))
-                window.location.reload()
-              }}
-            >
-              Подтянуть из облака
-            </button>
-            <button type="button" className="btn secondary" onClick={() => void logout()}>
-              Выйти
-            </button>
+          <div className="balance-label">Вы вошли</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 800, margin: '8px 0 16px' }}>
+            {phoneLabel}
           </div>
+          <button
+            type="button"
+            className="btn danger"
+            onClick={() => {
+              logout()
+              setStatus('Вы вышли')
+            }}
+          >
+            Выйти
+          </button>
           {status && <p className="hint">{status}</p>}
         </div>
       </>
@@ -119,36 +87,34 @@ export function AuthPage() {
         <Link className="icon-btn" to="/settings">
           ←
         </Link>
-        <h1>Аккаунт</h1>
+        <h1>{mode === 'login' ? 'Вход' : 'Регистрация'}</h1>
         <span style={{ width: 40 }} />
       </header>
 
       <div className="seg orange">
-        <button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>
-          Вход
+        <button
+          type="button"
+          className={mode === 'login' ? 'active' : ''}
+          onClick={() => {
+            setMode('login')
+            setSmsSent(false)
+          }}
+        >
+          Войти
         </button>
         <button
           type="button"
           className={mode === 'register' ? 'active' : ''}
-          onClick={() => setMode('register')}
+          onClick={() => {
+            setMode('register')
+            setSmsSent(false)
+          }}
         >
           Создать
         </button>
-        <button type="button" className={mode === 'cloud' ? 'active' : ''} onClick={() => setMode('cloud')}>
-          Облако
-        </button>
       </div>
 
-      {!configured && mode !== 'cloud' && (
-        <div className="banner">
-          <span>Сначала настройте Firebase</span>
-          <button type="button" className="link-quiet" onClick={() => setMode('cloud')}>
-            Открыть
-          </button>
-        </div>
-      )}
-
-      {mode === 'login' && (
+      {mode === 'login' ? (
         <form className="sheet" onSubmit={(e) => void onLogin(e)}>
           <div className="field">
             <label>Телефон</label>
@@ -167,9 +133,7 @@ export function AuthPage() {
             Войти
           </button>
         </form>
-      )}
-
-      {mode === 'register' && (
+      ) : (
         <form className="sheet" onSubmit={(e) => void onRegister(e)}>
           <div className="field">
             <label>Телефон</label>
@@ -194,40 +158,7 @@ export function AuthPage() {
           <button className="btn" type="submit" disabled={busy}>
             {smsSent ? 'Создать аккаунт' : 'Получить код'}
           </button>
-          <p className="hint">
-            Сейчас код демо ({DEMO_SMS_CODE}). Настоящее SMS — через Firebase Phone Auth (платные
-            SMS после квоты).
-          </p>
-        </form>
-      )}
-
-      {mode === 'cloud' && (
-        <form className="sheet" onSubmit={onSaveCloud}>
-          <p className="hint" style={{ marginTop: 0 }}>
-            Бесплатный Firebase: Authentication → Email/Password + Firestore. Вставьте конфиг веб-приложения.
-          </p>
-          {(
-            [
-              ['apiKey', 'apiKey'],
-              ['authDomain', 'authDomain'],
-              ['projectId', 'projectId'],
-              ['storageBucket', 'storageBucket'],
-              ['messagingSenderId', 'messagingSenderId'],
-              ['appId', 'appId'],
-            ] as const
-          ).map(([key, label]) => (
-            <div className="field" key={key}>
-              <label>{label}</label>
-              <input
-                value={cfg[key]}
-                onChange={(e) => setCfg({ ...cfg, [key]: e.target.value })}
-                autoComplete="off"
-              />
-            </div>
-          ))}
-          <button className="btn" type="submit">
-            Сохранить
-          </button>
+          <p className="hint">Пока код для проверки: {DEMO_SMS_CODE}</p>
         </form>
       )}
 

@@ -1,3 +1,3 @@
-export const APP_VERSION = '0.2.0'
+export const APP_VERSION = '0.2.1'
 export const WHATS_NEW =
-  'Переводы себе не в доходах · иконки операций · импорт в «Ещё» · уведомления · аккаунт'
+  'Войти / Выйти в «Ещё» · без «+» на сводке · аккаунт без Firebase'

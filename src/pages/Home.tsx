@@ -47,9 +47,6 @@ export function HomePage() {
     <>
       <header className="page-head">
         <h1>Сводка</h1>
-        <Link className="icon-btn accent" to="/transactions/new" aria-label="Добавить">
-          +
-        </Link>
       </header>
 
       {showWhatsNew && (

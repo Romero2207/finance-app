@@ -9,7 +9,7 @@ import { APP_VERSION } from '../lib/version'
 
 export function SettingsPage() {
   const { data, addAccount, downloadBackup, restoreBackup, resetDemo, updateAccount } = useApp()
-  const { user } = useAuth()
+  const { session, phoneLabel, logout } = useAuth()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [kind, setKind] = useState<'card' | 'deposit' | 'cash' | 'broker'>('deposit')
@@ -39,16 +39,56 @@ export function SettingsPage() {
         <span className="pill-tag">v{APP_VERSION}</span>
       </header>
 
-      <div className="group menu-list" style={{ marginBottom: 16 }}>
-        <Link className="row" to="/auth">
-          <div className="row-body">
-            <div className="row-title">Аккаунт</div>
-            <div className="row-sub">
-              {user ? `Вошли · синхронизация` : 'Войти или создать'}
-            </div>
-          </div>
-          <span className="link-quiet">→</span>
-        </Link>
+      <section className="section" style={{ marginTop: 0 }}>
+        <div className="section-head">
+          <h2>Аккаунт</h2>
+        </div>
+        <div className="sheet">
+          {session ? (
+            <>
+              <div className="balance-label">Вы вошли</div>
+              <div style={{ fontSize: '1.15rem', fontWeight: 800, margin: '6px 0 14px' }}>
+                {phoneLabel}
+              </div>
+              <div className="btn-stack">
+                <Link className="btn secondary" to="/auth" style={{ display: 'flex' }}>
+                  Профиль
+                </Link>
+                <button
+                  type="button"
+                  className="btn danger"
+                  onClick={() => {
+                    logout()
+                    setStatus('Вы вышли из аккаунта')
+                  }}
+                >
+                  Выйти
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="hint" style={{ marginTop: 0 }}>
+                Войдите, чтобы пользоваться своим профилем на этом устройстве.
+              </p>
+              <div className="btn-row">
+                <Link className="btn" to="/auth" style={{ display: 'flex' }}>
+                  Войти
+                </Link>
+                <Link
+                  className="btn secondary"
+                  to="/auth?mode=register"
+                  style={{ display: 'flex' }}
+                >
+                  Создать
+                </Link>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      <div className="group menu-list" style={{ marginBottom: 16, marginTop: 16 }}>
         <Link className="row" to="/import">
           <div className="row-body">
             <div className="row-title">Импорт</div>
