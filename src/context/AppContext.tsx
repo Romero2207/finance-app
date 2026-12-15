@@ -18,6 +18,7 @@ import {
   normalizeTicker,
   type ParsedBrokerReport,
 } from '../lib/brokerPdf'
+import { fetchMoexPrices } from '../lib/moex'
 import type {
   Account,
   AppData,
@@ -58,6 +59,7 @@ interface AppContextValue {
     accountId: string,
     report: ParsedBrokerReport,
   ) => { added: number; skipped: number; positions: number }
+  refreshPrices: () => Promise<{ updated: number }>
 }
 
 const AppContext = createContext<AppContextValue | null>(null)
@@ -82,9 +84,22 @@ function recalcBalances(data: AppData): AppData {
     }
   }
 
+  // Счета с абсолютным кэшем из брокерского отчёта (cash|…)
+  const cashOverride = new Map<string, number>()
+  for (const t of data.trades) {
+    if (t.importHash?.startsWith('cash|') && t.side === 'deposit') {
+      cashOverride.set(t.accountId, t.price)
+    }
+  }
+
   // Broker cash from deposits/withdrawals / deals (не из корректировок остатка 3.1)
   for (const t of data.trades) {
     if (t.importHash?.startsWith('pos|')) continue
+    if (t.importHash?.startsWith('cash|')) continue
+    // Если есть остаток из отчёта — сделки не крутят кэш (иначе двойной учёт)
+    if (cashOverride.has(t.accountId) && (t.side === 'buy' || t.side === 'sell' || t.side === 'dividend')) {
+      continue
+    }
     if (t.side === 'deposit') {
       balances.set(t.accountId, (balances.get(t.accountId) || 0) + t.price)
     } else if (t.side === 'withdraw') {
@@ -100,6 +115,10 @@ function recalcBalances(data: AppData): AppData {
         (balances.get(t.accountId) || 0) + t.quantity * t.price - t.fee,
       )
     }
+  }
+
+  for (const [accountId, cash] of cashOverride) {
+    balances.set(accountId, cash)
   }
 
   return {
@@ -354,7 +373,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const fresh: Trade[] = []
         const priceByTicker = new Map<string, number>()
 
-        const ensureSec = (ticker: string, name: string, price: number, at?: string) => {
+        const ensureSec = (
+          ticker: string,
+          name: string,
+          price: number,
+          at?: string,
+          meta?: { isin?: string; moexSecid?: string },
+        ) => {
           const key = normalizeTicker(ticker)
           let sec = securities.find((s) => normalizeTicker(s.ticker) === key)
           if (!sec) {
@@ -365,16 +390,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
               currency: 'RUB',
               lastPrice: price,
               priceUpdatedAt: at || new Date().toISOString(),
+              isin: meta?.isin,
+              moexSecid: meta?.moexSecid,
             }
             securities.push(sec)
-          } else if (price > 0) {
+          } else {
             securities = securities.map((s) =>
               s.id === sec!.id
                 ? {
                     ...s,
                     name: s.name || name,
-                    lastPrice: price,
-                    priceUpdatedAt: at || s.priceUpdatedAt,
+                    lastPrice: price > 0 ? price : s.lastPrice,
+                    priceUpdatedAt: price > 0 ? at || s.priceUpdatedAt : s.priceUpdatedAt,
+                    isin: meta?.isin || s.isin,
+                    moexSecid: meta?.moexSecid || s.moexSecid,
                   }
                 : s,
             )
@@ -406,9 +435,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           added++
         }
 
-        // Черновые бумаги после сделок периода
         let allTrades = [...fresh, ...prev.trades]
-        // Синхрон остатков из раздела 3.1 (весь портфель)
         for (const pos of report.positions) {
           const ticker = normalizeTicker(pos.ticker)
           const tradePrice = priceByTicker.get(ticker)
@@ -417,16 +444,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ticker,
             tradePrice || (existingSec && existingSec.lastPrice > 0 ? existingSec.lastPrice : 0),
           )
-          const sec = ensureSec(pos.ticker, pos.name, price)
+          const sec = ensureSec(pos.ticker, pos.name, price, undefined, {
+            isin: pos.isin,
+            moexSecid: pos.moexSecid,
+          })
           const holdingsNow = computeHoldings(securities, allTrades)
           const cur = holdingsNow.find((h) => h.securityId === sec.id)?.quantity || 0
-          const delta = pos.quantity - cur
-          if (Math.abs(delta) < 1e-8) {
+          if (Math.abs(pos.quantity - cur) < 1e-8) {
             positionsSynced++
             continue
           }
           const adjKey = `pos|${ticker}|${pos.quantity}`
-          // убрать старые корректировки остатка по этому тикеру
           allTrades = allTrades.filter(
             (t) => !(t.importHash && t.importHash.startsWith(`pos|${ticker}|`)),
           )
@@ -458,7 +486,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
           positionsSynced++
         }
 
-        // fresh trades already in allTrades; replace prev.trades with allTrades that aren't only old
+        if (report.cashRub != null && Number.isFinite(report.cashRub)) {
+          const cashKey = `cash|RUB|${accountId}`
+          allTrades = allTrades.filter((t) => t.importHash !== cashKey)
+          allTrades = [
+            {
+              id: newId(),
+              date: new Date().toISOString(),
+              side: 'deposit',
+              quantity: 1,
+              price: report.cashRub,
+              fee: 0,
+              accountId,
+              note: 'Денежные средства по брокерскому отчёту',
+              importHash: cashKey,
+            },
+            ...allTrades,
+          ]
+        }
+
         return {
           ...prev,
           securities,
@@ -469,6 +515,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       })
       return { added, skipped, positions: positionsSynced }
+    },
+    refreshPrices: async () => {
+      const secs = data.securities
+      if (!secs.length) return { updated: 0 }
+      const prices = await fetchMoexPrices(
+        secs.map((s) => ({
+          ticker: s.ticker,
+          isin: s.isin,
+          moexSecid: s.moexSecid,
+        })),
+      )
+      let updated = 0
+      commit((prev) => ({
+        ...prev,
+        securities: prev.securities.map((s) => {
+          const px =
+            prices.get(s.ticker.toUpperCase()) ||
+            (s.isin ? prices.get(s.isin.toUpperCase()) : undefined) ||
+            (s.moexSecid ? prices.get(s.moexSecid.toUpperCase()) : undefined)
+          if (!px || px <= 0) return s
+          updated++
+          return { ...s, lastPrice: px, priceUpdatedAt: new Date().toISOString() }
+        }),
+      }))
+      return { updated }
     },
   }
 

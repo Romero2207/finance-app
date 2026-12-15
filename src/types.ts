@@ -51,6 +51,9 @@ export interface Security {
   currency: 'RUB'
   lastPrice: number
   priceUpdatedAt?: string
+  isin?: string
+  /** Код на Мосбирже, напр. SU26252RMFS5 */
+  moexSecid?: string
 }
 
 export type TradeSide = 'buy' | 'sell' | 'dividend' | 'deposit' | 'withdraw'

@@ -17,11 +17,15 @@ export type ParsedBrokerPosition = {
   name: string
   quantity: number
   isin?: string
+  /** Исходный код актива из отчёта (для Мосбиржи) */
+  moexSecid?: string
 }
 
 export type ParsedBrokerReport = {
   trades: ParsedBrokerTrade[]
   positions: ParsedBrokerPosition[]
+  /** Исходящий остаток RUB из раздела 2 */
+  cashRub?: number
 }
 
 function cleanSpaces(s: string) {
@@ -155,17 +159,33 @@ export function parseBrokerPositions(text: string): ParsedBrokerPosition[] {
     if (code === isin || /^RU000/i.test(code)) {
       ticker = normalizeTicker(isin)
     }
+    const moexSecid = code.replace(/\s/g, '').toUpperCase()
 
     const prev = map.get(ticker)
     if (prev) {
       prev.quantity = Math.max(prev.quantity, quantity)
       if (name.length < prev.name.length) prev.name = name
+      if (!prev.moexSecid) prev.moexSecid = moexSecid
       continue
     }
-    map.set(ticker, { ticker, name, quantity, isin })
+    map.set(ticker, { ticker, name, quantity, isin, moexSecid })
   }
 
   return [...map.values()]
+}
+
+/** Раздел 2 — исходящий остаток денежных средств RUB */
+export function parseBrokerCash(text: string): number | undefined {
+  const flat = cleanSpaces(text)
+  const start = flat.search(/2\.\s+Операции с денежными средствами/i)
+  if (start < 0) return undefined
+  const body = flat.slice(start, start + 900)
+  const m = body.match(
+    /RUB\s+([\d\s]+[.,]\d{2})\s+([\d\s]+[.,]\d{2})\s+([\d\s]+[.,]\d{2})/i,
+  )
+  if (!m) return undefined
+  // Валюта | Входящий | Исходящий | Плановый
+  return parseNum(m[2])
 }
 
 export function parseBrokerReport(text: string): ParsedBrokerReport {
@@ -174,6 +194,7 @@ export function parseBrokerReport(text: string): ParsedBrokerReport {
   return {
     trades: parseTrades(flat),
     positions: parseBrokerPositions(flat),
+    cashRub: parseBrokerCash(flat),
   }
 }
 

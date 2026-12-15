@@ -19,6 +19,10 @@ export function HomePage() {
   const cash = data.accounts
     .filter((a) => a.includeInNetWorth && a.kind !== 'broker')
     .reduce((s, a) => s + a.balance, 0)
+  const brokerCash = data.accounts
+    .filter((a) => a.includeInNetWorth && a.kind === 'broker')
+    .reduce((s, a) => s + a.balance, 0)
+  const investTotal = portfolio.market + brokerCash
   const monthDelta = monthIncome - monthExpense
 
   const byCat = new Map<string, { value: number; color: string }>()
@@ -84,7 +88,7 @@ export function HomePage() {
           </div>
           <div className="balance-meta-item">
             <span>Инвест</span>
-            <strong className="money">{formatMoney(portfolio.market)}</strong>
+            <strong className="money">{formatMoney(investTotal)}</strong>
           </div>
           <div className="balance-meta-item">
             <span>Расходы мес.</span>

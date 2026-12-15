@@ -4,10 +4,28 @@ import { formatMoney, formatSigned } from '../lib/money'
 import type { TradeSide } from '../types'
 
 export function PortfolioPage() {
-  const { data, holdings, portfolio, addSecurity, updateSecurity, addTrade } = useApp()
+  const { data, holdings, portfolio, addSecurity, updateSecurity, addTrade, refreshPrices } =
+    useApp()
   const broker = data.accounts.find((a) => a.kind === 'broker') || data.accounts[0]
+  const brokerCash = broker?.balance || 0
+  const accountTotal = portfolio.market + brokerCash
   const [mode, setMode] = useState<'list' | 'paper' | 'trade'>('list')
   const [openId, setOpenId] = useState<string | null>(null)
+  const [priceStatus, setPriceStatus] = useState('')
+  const [pricesLoading, setPricesLoading] = useState(false)
+
+  async function onRefreshPrices() {
+    setPricesLoading(true)
+    setPriceStatus('Цены с Мосбиржи…')
+    try {
+      const res = await refreshPrices()
+      setPriceStatus(res.updated ? `Обновлено цен: ${res.updated}` : 'Не удалось получить котировки')
+    } catch {
+      setPriceStatus('Ошибка загрузки цен')
+    } finally {
+      setPricesLoading(false)
+    }
+  }
 
   const [ticker, setTicker] = useState('')
   const [name, setName] = useState('')
@@ -77,12 +95,16 @@ export function PortfolioPage() {
       {mode === 'list' && (
         <>
           <section className="balance-block">
-            <div className="balance-label">Портфель</div>
-            <div className="balance-value money">{formatMoney(portfolio.market)}</div>
+            <div className="balance-label">На брокерском счёте</div>
+            <div className="balance-value money">{formatMoney(accountTotal)}</div>
             <div className="balance-meta">
               <div className="balance-meta-item">
-                <span>Вложено</span>
-                <strong className="money">{formatMoney(portfolio.cost)}</strong>
+                <span>Бумаги</span>
+                <strong className="money">{formatMoney(portfolio.market)}</strong>
+              </div>
+              <div className="balance-meta-item">
+                <span>Кэш</span>
+                <strong className="money">{formatMoney(brokerCash)}</strong>
               </div>
               <div className="balance-meta-item">
                 <span>Результат</span>
@@ -94,6 +116,14 @@ export function PortfolioPage() {
           </section>
 
           <div className="btn-row" style={{ marginBottom: 16 }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={pricesLoading || !holdings.length}
+              onClick={() => void onRefreshPrices()}
+            >
+              {pricesLoading ? 'Цены…' : 'Цены Мосбиржи'}
+            </button>
             <button type="button" className="btn secondary" onClick={() => setMode('paper')}>
               Бумага
             </button>
@@ -101,6 +131,7 @@ export function PortfolioPage() {
               Сделка
             </button>
           </div>
+          {priceStatus && <p className="hint">{priceStatus}</p>}
 
           <div className="group">
             {holdings.length === 0 && <div className="empty">Позиций пока нет</div>}

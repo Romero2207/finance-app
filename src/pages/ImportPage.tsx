@@ -12,7 +12,8 @@ import { extractPdfText } from '../lib/pdfText'
 import { parseTinkoffStatementText } from '../lib/tinkoffPdf'
 
 export function ImportPage() {
-  const { data, importRows, importBrokerTrades, addTransaction, importDue } = useApp()
+  const { data, importRows, importBrokerTrades, addTransaction, importDue, refreshPrices } =
+    useApp()
   const brokerAccount =
     data.accounts.find((a) => a.kind === 'broker')?.id || data.accounts[0]?.id || ''
   const [accountId, setAccountId] = useState(data.accounts[0]?.id || '')
@@ -26,6 +27,7 @@ export function ImportPage() {
   const bankRef = useRef<ParsedCsvRow[]>([])
   const brokerTradesRef = useRef<ParsedBrokerTrade[]>([])
   const brokerPosRef = useRef<ParsedBrokerPosition[]>([])
+  const brokerCashRef = useRef<number | undefined>(undefined)
   const sourceRef = useRef<'csv' | 'pdf'>('csv')
   const [shotAmount, setShotAmount] = useState('')
   const [shotPayee, setShotPayee] = useState('')
@@ -37,6 +39,7 @@ export function ImportPage() {
     bankRef.current = []
     brokerTradesRef.current = []
     brokerPosRef.current = []
+    brokerCashRef.current = undefined
     setPosCount(0)
     setTradeCount(0)
     setMode(null)
@@ -53,13 +56,16 @@ export function ImportPage() {
           }
           brokerTradesRef.current = report.trades
           brokerPosRef.current = report.positions
+          brokerCashRef.current = report.cashRub
           setBrokerPreview(report.trades.slice(0, 12))
           setPosCount(report.positions.length)
           setTradeCount(report.trades.length)
           setMode('broker')
           setAccountId(brokerAccount)
+          const cashHint =
+            report.cashRub != null ? ` · кэш ${Math.round(report.cashRub)} ₽` : ''
           setStatus(
-            `Брокер: ${report.trades.length} сделок · ${report.positions.length} позиций в портфеле`,
+            `Брокер: ${report.trades.length} сделок · ${report.positions.length} позиций${cashHint}`,
           )
           return
         }
@@ -91,16 +97,27 @@ export function ImportPage() {
       const trades = brokerTradesRef.current
       const positions = brokerPosRef.current
       if ((!trades.length && !positions.length) || !accountId) return
-      const res = importBrokerTrades(accountId, { trades, positions })
+      const cashRub = brokerCashRef.current
+      const res = importBrokerTrades(accountId, { trades, positions, cashRub })
       setStatus(
-        `Сделки +${res.added} (дублей ${res.skipped}) · позиций ${res.positions}. Откройте «Инвест».`,
+        `Сделки +${res.added} (дублей ${res.skipped}) · позиций ${res.positions}. Тяну цены…`,
       )
       setBrokerPreview([])
       setPosCount(0)
       setTradeCount(0)
       brokerTradesRef.current = []
       brokerPosRef.current = []
+      brokerCashRef.current = undefined
       setMode(null)
+      void refreshPrices()
+        .then((p) =>
+          setStatus(
+            `Готово: позиций ${res.positions}, цен ${p.updated}. Смотрите «Инвест».`,
+          ),
+        )
+        .catch(() =>
+          setStatus(`Позиции ${res.positions}. В «Инвест» нажмите «Цены Мосбиржи».`),
+        )
       return
     }
     const rows = bankRef.current
