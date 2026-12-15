@@ -1,0 +1,628 @@
+:root {
+  --bg: #0b0b0b;
+  --surface: #151515;
+  --elevated: #1c1c1c;
+  --ink: #f3f3f3;
+  --muted: #9a9a9a;
+  --faint: #6a6a6a;
+  --line: #2a2a2a;
+  --orange: #ffb400;
+  --orange-dim: rgba(255, 180, 0, 0.16);
+  --green: #2ecc71;
+  --red: #ff5a4f;
+  --radius: 20px;
+  --radius-sm: 14px;
+  --nav-h: 64px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  color-scheme: dark;
+  font-family: 'Manrope', system-ui, -apple-system, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  line-height: 1.35;
+  font-weight: 500;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--bg);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+  padding: 0;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.money {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+.app-shell {
+  width: min(480px, 100%);
+  margin: 0 auto;
+  min-height: 100dvh;
+  padding: calc(12px + var(--safe-t)) 16px calc(var(--nav-h) + var(--safe-b) + 12px);
+}
+
+/* —— Header —— */
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  min-height: 44px;
+}
+
+.page-head h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 1.25rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.icon-btn.accent {
+  background: var(--orange);
+  border-color: var(--orange);
+  color: #111;
+}
+
+/* —— Balance block (bank-style) —— */
+.balance-block {
+  padding: 8px 4px 20px;
+}
+
+.balance-label {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.balance-value {
+  font-size: 2.35rem;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+
+.balance-meta {
+  display: flex;
+  gap: 16px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+
+.balance-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.balance-meta-item span {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.balance-meta-item strong {
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+/* —— Horizontal account cards —— */
+.accounts-scroll {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  margin: 0 -16px;
+  padding: 0 16px 4px;
+  scrollbar-width: none;
+}
+
+.accounts-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.account-chip {
+  flex: 0 0 auto;
+  min-width: 148px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.account-chip .name {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.account-chip .sum {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.account-chip.accent {
+  background: linear-gradient(145deg, #1a1710, #242016);
+  border-color: rgba(255, 180, 0, 0.4);
+}
+
+.account-chip.accent .sum {
+  color: var(--orange);
+}
+
+/* —— Sections —— */
+.section {
+  margin-top: 28px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding: 0 2px;
+}
+
+.section-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.link-quiet {
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--orange);
+}
+
+/* —— Grouped list (bank feed) —— */
+.group {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 14px;
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+}
+
+.row:last-child {
+  border-bottom: none;
+}
+
+.row:active {
+  background: var(--elevated);
+}
+
+.avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  font-weight: 800;
+  background: var(--orange-dim);
+  color: var(--orange);
+}
+
+.avatar.green {
+  background: rgba(46, 204, 113, 0.14);
+  color: var(--green);
+}
+
+.avatar.neutral {
+  background: #222;
+  color: var(--muted);
+}
+
+.row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-title {
+  font-weight: 650;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-sub {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-right {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.row-amount {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.pos {
+  color: var(--green);
+}
+
+.neg {
+  color: var(--ink);
+}
+
+.neg.expense {
+  color: var(--ink);
+}
+
+/* —— Segmented control —— */
+.seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin-bottom: 16px;
+}
+
+.seg button {
+  border-radius: 10px;
+  padding: 10px 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.seg button.active {
+  background: var(--elevated);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.seg.orange button.active {
+  background: var(--orange);
+  color: #111;
+  box-shadow: none;
+}
+
+/* —— Buttons —— */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: 16px;
+  background: var(--orange);
+  color: #111;
+  font-weight: 800;
+  font-size: 0.95rem;
+  width: 100%;
+}
+
+.btn:active {
+  opacity: 0.9;
+  transform: scale(0.985);
+}
+
+.btn.secondary {
+  background: var(--elevated);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font-weight: 700;
+}
+
+.btn.ghost {
+  background: transparent;
+  color: var(--orange);
+  min-height: 40px;
+  width: auto;
+  padding: 0 8px;
+  font-weight: 700;
+}
+
+.btn.danger {
+  background: transparent;
+  color: var(--red);
+  border: 1px solid rgba(255, 90, 79, 0.35);
+}
+
+.btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* —— Forms —— */
+.sheet {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.sheet + .sheet {
+  margin-top: 12px;
+}
+
+.field {
+  margin-bottom: 14px;
+}
+
+.field:last-child {
+  margin-bottom: 0;
+}
+
+.field label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 14px;
+  padding: 12px 14px;
+  outline: none;
+  appearance: none;
+}
+
+.field textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  border-color: var(--orange);
+}
+
+.amount-input {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 1.6rem !important;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: -0.03em;
+  min-height: 64px !important;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* —— Banner —— */
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--orange-dim);
+  border: 1px solid rgba(255, 180, 0, 0.32);
+  color: #ffd666;
+  font-size: 0.88rem;
+  font-weight: 650;
+  margin-bottom: 16px;
+}
+
+.banner a {
+  color: var(--orange);
+  white-space: nowrap;
+}
+
+/* —— Empty —— */
+.empty {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* —— Chart —— */
+.chart-wrap {
+  height: 200px;
+  margin-top: 4px;
+}
+
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 72px 1fr auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.bar-row .label {
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-track {
+  height: 8px;
+  background: #222;
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--orange);
+}
+
+.bar-row .val {
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+/* —— Expand panel —— */
+.expand {
+  padding: 0 14px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--elevated);
+}
+
+.expand:last-child {
+  border-bottom: none;
+}
+
+.expand .field {
+  margin-top: 4px;
+  margin-bottom: 10px;
+}
+
+/* —— Bottom nav —— */
+.bottom-nav {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: min(480px, 100%);
+  height: calc(var(--nav-h) + var(--safe-b));
+  padding: 6px 8px var(--safe-b);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  background: rgba(10, 10, 10, 0.94);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(16px);
+  z-index: 30;
+}
+
+.nav-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 12px;
+  color: var(--faint);
+  font-size: 0.65rem;
+  font-weight: 700;
+}
+
+.nav-link svg {
+  width: 22px;
+  height: 22px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nav-link.active {
+  color: var(--orange);
+}
+
+.menu-list .row {
+  min-height: 56px;
+}
+
+.hint {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+
+.pill-tag {
+  display: inline-flex;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--orange-dim);
+  color: var(--orange);
+  font-size: 0.72rem;
+  font-weight: 750;
+}

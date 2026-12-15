@@ -1,0 +1,83 @@
+export type AccountKind = 'card' | 'cash' | 'deposit' | 'broker'
+
+export type TransactionType = 'expense' | 'income' | 'transfer'
+
+export interface Account {
+  id: string
+  name: string
+  kind: AccountKind
+  bank?: 'tinkoff' | 'yandex' | 'other'
+  currency: 'RUB'
+  balance: number
+  includeInNetWorth: boolean
+  lastImportAt?: string
+  reminderDays: number
+}
+
+export interface Category {
+  id: string
+  name: string
+  kind: 'expense' | 'income'
+  color: string
+}
+
+export interface Transaction {
+  id: string
+  date: string
+  amount: number
+  type: TransactionType
+  accountId: string
+  toAccountId?: string
+  categoryId?: string
+  payee: string
+  note?: string
+  importHash?: string
+  source?: 'manual' | 'csv' | 'pdf' | 'screenshot'
+}
+
+export interface CategoryRule {
+  id: string
+  pattern: string
+  categoryId: string
+  hits: number
+}
+
+export interface Security {
+  id: string
+  ticker: string
+  name: string
+  currency: 'RUB'
+  lastPrice: number
+  priceUpdatedAt?: string
+}
+
+export type TradeSide = 'buy' | 'sell' | 'dividend' | 'deposit' | 'withdraw'
+
+export interface Trade {
+  id: string
+  date: string
+  securityId?: string
+  side: TradeSide
+  quantity: number
+  price: number
+  fee: number
+  accountId: string
+  note?: string
+}
+
+export interface AppSettings {
+  reminderHour: number
+  reminderEnabled: boolean
+  currency: 'RUB'
+}
+
+export interface AppData {
+  version: 1
+  accounts: Account[]
+  categories: Category[]
+  transactions: Transaction[]
+  rules: CategoryRule[]
+  securities: Security[]
+  trades: Trade[]
+  settings: AppSettings
+}

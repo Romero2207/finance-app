@@ -1,0 +1,322 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
+import { exportBackup, loadData, parseBackup, saveData } from '../data/store'
+import { importHash } from '../lib/hash'
+import { newId } from '../lib/id'
+import { computeHoldings, portfolioTotals } from '../lib/portfolio'
+import { learnRule, matchCategory } from '../lib/rules'
+import type {
+  Account,
+  AppData,
+  Category,
+  Security,
+  Trade,
+  Transaction,
+} from '../types'
+
+interface AppContextValue {
+  data: AppData
+  holdings: ReturnType<typeof computeHoldings>
+  portfolio: ReturnType<typeof portfolioTotals>
+  netWorth: number
+  monthExpense: number
+  monthIncome: number
+  importDue: Account[]
+  addTransaction: (tx: Omit<Transaction, 'id'> & { id?: string }) => void
+  updateTransaction: (id: string, patch: Partial<Transaction>) => void
+  removeTransaction: (id: string) => void
+  addAccount: (account: Omit<Account, 'id'> & { id?: string }) => void
+  updateAccount: (id: string, patch: Partial<Account>) => void
+  importRows: (
+    accountId: string,
+    rows: { date: string; amount: number; payee: string; note?: string }[],
+    source?: 'csv' | 'pdf',
+  ) => { added: number; skipped: number }
+  addSecurity: (s: Omit<Security, 'id'> & { id?: string }) => void
+  updateSecurity: (id: string, patch: Partial<Security>) => void
+  addTrade: (t: Omit<Trade, 'id'> & { id?: string }) => void
+  setCategory: (txId: string, categoryId: string) => void
+  addCategory: (c: Omit<Category, 'id'> & { id?: string }) => void
+  downloadBackup: () => void
+  restoreBackup: (raw: string) => void
+  resetDemo: () => void
+  markImported: (accountId: string) => void
+}
+
+const AppContext = createContext<AppContextValue | null>(null)
+
+function recalcBalances(data: AppData): AppData {
+  const balances = new Map(data.accounts.map((a) => [a.id, 0]))
+  for (const tx of data.transactions) {
+    if (tx.type === 'expense') {
+      balances.set(tx.accountId, (balances.get(tx.accountId) || 0) - Math.abs(tx.amount))
+    } else if (tx.type === 'income') {
+      balances.set(tx.accountId, (balances.get(tx.accountId) || 0) + Math.abs(tx.amount))
+    } else if (tx.type === 'transfer' && tx.toAccountId) {
+      balances.set(tx.accountId, (balances.get(tx.accountId) || 0) - Math.abs(tx.amount))
+      balances.set(tx.toAccountId, (balances.get(tx.toAccountId) || 0) + Math.abs(tx.amount))
+    }
+  }
+
+  // Broker cash from deposits/withdrawals not tied to securities qty
+  for (const t of data.trades) {
+    if (t.side === 'deposit') {
+      balances.set(t.accountId, (balances.get(t.accountId) || 0) + t.price)
+    } else if (t.side === 'withdraw') {
+      balances.set(t.accountId, (balances.get(t.accountId) || 0) - t.price)
+    } else if (t.side === 'buy') {
+      balances.set(
+        t.accountId,
+        (balances.get(t.accountId) || 0) - (t.quantity * t.price + t.fee),
+      )
+    } else if (t.side === 'sell' || t.side === 'dividend') {
+      balances.set(
+        t.accountId,
+        (balances.get(t.accountId) || 0) + t.quantity * t.price - t.fee,
+      )
+    }
+  }
+
+  return {
+    ...data,
+    accounts: data.accounts.map((a) => ({
+      ...a,
+      balance: balances.get(a.id) ?? a.balance,
+    })),
+  }
+}
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [data, setData] = useState<AppData>(() => loadData())
+
+  useEffect(() => {
+    saveData(data)
+  }, [data])
+
+  const commit = useCallback((updater: (prev: AppData) => AppData) => {
+    setData((prev) => recalcBalances(updater(prev)))
+  }, [])
+
+  const holdings = useMemo(
+    () => computeHoldings(data.securities, data.trades),
+    [data.securities, data.trades],
+  )
+  const portfolio = useMemo(() => portfolioTotals(holdings), [holdings])
+
+  const cashNet = data.accounts
+    .filter((a) => a.includeInNetWorth)
+    .reduce((s, a) => s + a.balance, 0)
+  const netWorth = cashNet + portfolio.market
+
+  const now = new Date()
+  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  const monthTx = data.transactions.filter((t) => t.date.startsWith(ym))
+  const monthExpense = monthTx
+    .filter((t) => t.type === 'expense')
+    .reduce((s, t) => s + Math.abs(t.amount), 0)
+  const monthIncome = monthTx
+    .filter((t) => t.type === 'income')
+    .reduce((s, t) => s + Math.abs(t.amount), 0)
+
+  const importDue = data.accounts.filter((a) => {
+    if (!a.reminderDays) return false
+    if (!a.lastImportAt) return true
+    const last = new Date(a.lastImportAt).getTime()
+    const days = (Date.now() - last) / (1000 * 60 * 60 * 24)
+    return days >= a.reminderDays
+  })
+
+  const value: AppContextValue = {
+    data,
+    holdings,
+    portfolio,
+    netWorth,
+    monthExpense,
+    monthIncome,
+    importDue,
+    addTransaction: (tx) => {
+      commit((prev) => {
+        let rules = prev.rules
+        let categoryId = tx.categoryId
+        if (!categoryId && tx.payee) {
+          categoryId = matchCategory(tx.payee, rules)
+        }
+        if (categoryId && tx.payee) {
+          rules = learnRule(rules, tx.payee, categoryId)
+        }
+        const next: Transaction = {
+          ...tx,
+          id: tx.id || newId(),
+          categoryId,
+          amount: Math.abs(tx.amount),
+        }
+        return { ...prev, rules, transactions: [next, ...prev.transactions] }
+      })
+    },
+    updateTransaction: (id, patch) => {
+      commit((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((t) =>
+          t.id === id ? { ...t, ...patch } : t,
+        ),
+      }))
+    },
+    removeTransaction: (id) => {
+      commit((prev) => ({
+        ...prev,
+        transactions: prev.transactions.filter((t) => t.id !== id),
+      }))
+    },
+    addAccount: (account) => {
+      commit((prev) => ({
+        ...prev,
+        accounts: [
+          ...prev.accounts,
+          { ...account, id: account.id || newId() },
+        ],
+      }))
+    },
+    updateAccount: (id, patch) => {
+      commit((prev) => ({
+        ...prev,
+        accounts: prev.accounts.map((a) => (a.id === id ? { ...a, ...patch } : a)),
+      }))
+    },
+    importRows: (accountId, rows, source = 'csv') => {
+      let added = 0
+      let skipped = 0
+      commit((prev) => {
+        const existing = new Set(
+          prev.transactions.filter((t) => t.importHash).map((t) => t.importHash),
+        )
+        let rules = prev.rules
+        const fresh: Transaction[] = []
+        for (const row of rows) {
+          const amount = Math.abs(row.amount)
+          const type = row.amount < 0 ? 'expense' : 'income'
+          const hash = importHash({
+            date: row.date,
+            amount: row.amount < 0 ? -amount : amount,
+            payee: row.payee,
+            accountId,
+          })
+          if (existing.has(hash)) {
+            skipped++
+            continue
+          }
+          existing.add(hash)
+          let categoryId = matchCategory(row.payee, rules)
+          if (categoryId) rules = learnRule(rules, row.payee, categoryId)
+          fresh.push({
+            id: newId(),
+            date: row.date,
+            amount,
+            type,
+            accountId,
+            payee: row.payee,
+            note: row.note,
+            categoryId,
+            importHash: hash,
+            source,
+          })
+          added++
+        }
+        return {
+          ...prev,
+          rules,
+          transactions: [...fresh, ...prev.transactions],
+          accounts: prev.accounts.map((a) =>
+            a.id === accountId ? { ...a, lastImportAt: new Date().toISOString() } : a,
+          ),
+        }
+      })
+      return { added, skipped }
+    },
+    addSecurity: (s) => {
+      commit((prev) => ({
+        ...prev,
+        securities: [...prev.securities, { ...s, id: s.id || newId() }],
+      }))
+    },
+    updateSecurity: (id, patch) => {
+      commit((prev) => ({
+        ...prev,
+        securities: prev.securities.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                ...patch,
+                priceUpdatedAt: patch.lastPrice != null ? new Date().toISOString() : s.priceUpdatedAt,
+              }
+            : s,
+        ),
+      }))
+    },
+    addTrade: (t) => {
+      commit((prev) => ({
+        ...prev,
+        trades: [{ ...t, id: t.id || newId() }, ...prev.trades],
+      }))
+    },
+    setCategory: (txId, categoryId) => {
+      commit((prev) => {
+        const tx = prev.transactions.find((t) => t.id === txId)
+        let rules = prev.rules
+        if (tx?.payee) rules = learnRule(rules, tx.payee, categoryId)
+        return {
+          ...prev,
+          rules,
+          transactions: prev.transactions.map((t) =>
+            t.id === txId ? { ...t, categoryId } : t,
+          ),
+        }
+      })
+    },
+    addCategory: (c) => {
+      commit((prev) => ({
+        ...prev,
+        categories: [...prev.categories, { ...c, id: c.id || newId() }],
+      }))
+    },
+    downloadBackup: () => {
+      const blob = new Blob([exportBackup(data)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `svodka-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+    },
+    restoreBackup: (raw) => {
+      const parsed = parseBackup(raw)
+      setData(recalcBalances(parsed))
+    },
+    resetDemo: () => {
+      localStorage.removeItem('svodka-data-v1')
+      setData(loadData())
+    },
+    markImported: (accountId) => {
+      commit((prev) => ({
+        ...prev,
+        accounts: prev.accounts.map((a) =>
+          a.id === accountId ? { ...a, lastImportAt: new Date().toISOString() } : a,
+        ),
+      }))
+    },
+  }
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>
+}
+
+export function useApp() {
+  const ctx = useContext(AppContext)
+  if (!ctx) throw new Error('useApp outside provider')
+  return ctx
+}
