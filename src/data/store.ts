@@ -1,7 +1,24 @@
+import { reclassifyTransaction } from '../lib/classify'
 import type { AppData } from '../types'
 import { createSeedData } from './seed'
 
 const KEY = 'svodka-data-v1'
+
+function migrate(data: AppData): AppData {
+  return {
+    ...data,
+    transactions: data.transactions.map((tx) => {
+      const fixed = reclassifyTransaction(tx)
+      if (fixed.type === tx.type && fixed.transferKind === tx.transferKind) return tx
+      return {
+        ...tx,
+        type: fixed.type,
+        transferKind: fixed.transferKind,
+        categoryId: fixed.type === 'transfer' ? undefined : tx.categoryId,
+      }
+    }),
+  }
+}
 
 export function loadData(): AppData {
   try {
@@ -11,7 +28,7 @@ export function loadData(): AppData {
       saveData(seed)
       return seed
     }
-    return JSON.parse(raw) as AppData
+    return migrate(JSON.parse(raw) as AppData)
   } catch {
     const seed = createSeedData()
     saveData(seed)
@@ -32,5 +49,5 @@ export function parseBackup(raw: string): AppData {
   if (!data || data.version !== 1 || !Array.isArray(data.accounts)) {
     throw new Error('Неверный файл бэкапа')
   }
-  return data
+  return migrate(data)
 }

@@ -22,17 +22,6 @@ const links = [
     ),
   },
   {
-    to: '/import',
-    label: 'Импорт',
-    icon: (
-      <svg viewBox="0 0 24 24">
-        <path d="M12 4v10" />
-        <path d="m8 10 4 4 4-4" />
-        <path d="M5 19h14" />
-      </svg>
-    ),
-  },
-  {
     to: '/portfolio',
     label: 'Инвест',
     icon: (

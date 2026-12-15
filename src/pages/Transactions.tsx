@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { TxIcon } from '../components/TxIcon'
 import { useApp } from '../context/AppContext'
-import { initials } from '../lib/labels'
 import { formatMoney } from '../lib/money'
 
 export function TransactionsPage() {
@@ -50,6 +50,7 @@ export function TransactionsPage() {
           const cat = data.categories.find((c) => c.id === tx.categoryId)
           const account = data.accounts.find((a) => a.id === tx.accountId)
           const income = tx.type === 'income'
+          const transfer = tx.type === 'transfer'
           const open = openId === tx.id
           return (
             <div key={tx.id}>
@@ -58,9 +59,7 @@ export function TransactionsPage() {
                 className="row"
                 onClick={() => setOpenId(open ? null : tx.id)}
               >
-                <div className={`avatar${income ? ' green' : tx.type === 'transfer' ? ' neutral' : ''}`}>
-                  {initials(tx.payee || cat?.name || 'Оп')}
-                </div>
+                <TxIcon payee={tx.payee} categoryName={cat?.name} type={tx.type} />
                 <div className="row-body">
                   <div className="row-title">{tx.payee || 'Без названия'}</div>
                   <div className="row-sub">
@@ -69,13 +68,15 @@ export function TransactionsPage() {
                       month: 'short',
                     })}
                     {account ? ` · ${account.name}` : ''}
-                    {cat ? ` · ${cat.name}` : ''}
+                    {transfer ? ' · перевод' : cat ? ` · ${cat.name}` : ''}
                   </div>
                 </div>
                 <div className="row-right">
-                  <div className={`row-amount money ${income ? 'pos' : ''}`}>
-                    {tx.type === 'transfer'
-                      ? formatMoney(tx.amount)
+                  <div
+                    className={`row-amount money ${transfer ? 'muted-amt' : income ? 'pos' : ''}`}
+                  >
+                    {transfer
+                      ? `${tx.transferKind === 'in' ? '+' : '−'}${formatMoney(tx.amount)}`
                       : `${income ? '+' : '−'}${formatMoney(tx.amount)}`}
                   </div>
                 </div>

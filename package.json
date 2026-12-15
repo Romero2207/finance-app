@@ -1,7 +1,7 @@
 {
   "name": "finance-app",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "date-fns": "^4.4.0",
+    "firebase": "^13.5.1",
     "nanoid": "^6.0.2",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.3.1",

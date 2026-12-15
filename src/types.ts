@@ -28,6 +28,8 @@ export interface Transaction {
   type: TransactionType
   accountId: string
   toAccountId?: string
+  /** Перевод по выписке без пары счетов */
+  transferKind?: 'in' | 'out'
   categoryId?: string
   payee: string
   note?: string

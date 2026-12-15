@@ -263,6 +263,15 @@ a {
   color: var(--orange);
 }
 
+.avatar.icon-avatar svg {
+  display: block;
+}
+
+.muted-amt {
+  color: var(--muted) !important;
+  font-weight: 650;
+}
+
 .avatar.green {
   background: rgba(46, 204, 113, 0.14);
   color: var(--green);
@@ -574,7 +583,7 @@ a {
   height: calc(var(--nav-h) + var(--safe-b));
   padding: 6px 8px var(--safe-b);
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   background: rgba(10, 10, 10, 0.94);
   border-top: 1px solid var(--line);
   backdrop-filter: blur(16px);

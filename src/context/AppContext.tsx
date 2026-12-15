@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { exportBackup, loadData, parseBackup, saveData } from '../data/store'
+import { classifyOperation } from '../lib/classify'
 import { importHash } from '../lib/hash'
 import { newId } from '../lib/id'
 import { computeHoldings, portfolioTotals } from '../lib/portfolio'
@@ -55,13 +56,20 @@ const AppContext = createContext<AppContextValue | null>(null)
 function recalcBalances(data: AppData): AppData {
   const balances = new Map(data.accounts.map((a) => [a.id, 0]))
   for (const tx of data.transactions) {
+    const amount = Math.abs(tx.amount)
     if (tx.type === 'expense') {
-      balances.set(tx.accountId, (balances.get(tx.accountId) || 0) - Math.abs(tx.amount))
+      balances.set(tx.accountId, (balances.get(tx.accountId) || 0) - amount)
     } else if (tx.type === 'income') {
-      balances.set(tx.accountId, (balances.get(tx.accountId) || 0) + Math.abs(tx.amount))
-    } else if (tx.type === 'transfer' && tx.toAccountId) {
-      balances.set(tx.accountId, (balances.get(tx.accountId) || 0) - Math.abs(tx.amount))
-      balances.set(tx.toAccountId, (balances.get(tx.toAccountId) || 0) + Math.abs(tx.amount))
+      balances.set(tx.accountId, (balances.get(tx.accountId) || 0) + amount)
+    } else if (tx.type === 'transfer') {
+      if (tx.toAccountId) {
+        balances.set(tx.accountId, (balances.get(tx.accountId) || 0) - amount)
+        balances.set(tx.toAccountId, (balances.get(tx.toAccountId) || 0) + amount)
+      } else if (tx.transferKind === 'in') {
+        balances.set(tx.accountId, (balances.get(tx.accountId) || 0) + amount)
+      } else {
+        balances.set(tx.accountId, (balances.get(tx.accountId) || 0) - amount)
+      }
     }
   }
 
@@ -198,9 +206,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         )
         let rules = prev.rules
         const fresh: Transaction[] = []
+        const brokerId = prev.accounts.find((a) => a.kind === 'broker')?.id
         for (const row of rows) {
           const amount = Math.abs(row.amount)
-          const type = row.amount < 0 ? 'expense' : 'income'
+          const classified = classifyOperation(row.payee, row.amount)
           const hash = importHash({
             date: row.date,
             amount: row.amount < 0 ? -amount : amount,
@@ -212,14 +221,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
             continue
           }
           existing.add(hash)
-          let categoryId = matchCategory(row.payee, rules)
-          if (categoryId) rules = learnRule(rules, row.payee, categoryId)
+          let categoryId: string | undefined
+          if (classified.type !== 'transfer') {
+            categoryId = matchCategory(row.payee, rules)
+            if (categoryId) rules = learnRule(rules, row.payee, categoryId)
+          }
+          const toAccountId =
+            classified.type === 'transfer' &&
+            /брокер/i.test(row.payee) &&
+            classified.transferKind === 'out' &&
+            brokerId &&
+            brokerId !== accountId
+              ? brokerId
+              : undefined
           fresh.push({
             id: newId(),
             date: row.date,
             amount,
-            type,
+            type: classified.type,
+            transferKind: classified.transferKind,
             accountId,
+            toAccountId,
             payee: row.payee,
             note: row.note,
             categoryId,

@@ -1,10 +1,25 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { TxIcon } from '../components/TxIcon'
 import { useApp } from '../context/AppContext'
-import { accountKindLabel, initials } from '../lib/labels'
+import { maybeNotifyImportDue } from '../lib/notify'
 import { formatMoney, formatSigned } from '../lib/money'
+import { APP_VERSION, WHATS_NEW } from '../lib/version'
 
 export function HomePage() {
   const { data, netWorth, monthExpense, monthIncome, portfolio, importDue } = useApp()
+  const [showWhatsNew, setShowWhatsNew] = useState(() => {
+    return localStorage.getItem('svodka-seen-version') !== APP_VERSION
+  })
+
+  useEffect(() => {
+    maybeNotifyImportDue(importDue.map((a) => a.name))
+  }, [importDue])
+
+  const cash = data.accounts
+    .filter((a) => a.includeInNetWorth && a.kind !== 'broker')
+    .reduce((s, a) => s + a.balance, 0)
+  const monthDelta = monthIncome - monthExpense
 
   const byCat = new Map<string, { value: number; color: string }>()
   const ym = new Date().toISOString().slice(0, 7)
@@ -37,6 +52,24 @@ export function HomePage() {
         </Link>
       </header>
 
+      {showWhatsNew && (
+        <div className="banner">
+          <span>
+            v{APP_VERSION}: {WHATS_NEW}
+          </span>
+          <button
+            type="button"
+            className="link-quiet"
+            onClick={() => {
+              localStorage.setItem('svodka-seen-version', APP_VERSION)
+              setShowWhatsNew(false)
+            }}
+          >
+            Ок
+          </button>
+        </div>
+      )}
+
       {importDue.length > 0 && (
         <div className="banner">
           <span>Обновить {importDue.map((a) => a.name).join(', ')}</span>
@@ -49,16 +82,26 @@ export function HomePage() {
         <div className="balance-value money">{formatMoney(netWorth)}</div>
         <div className="balance-meta">
           <div className="balance-meta-item">
-            <span>Расходы</span>
+            <span>Карты / нал</span>
+            <strong className="money">{formatMoney(cash)}</strong>
+          </div>
+          <div className="balance-meta-item">
+            <span>Инвест</span>
+            <strong className="money">{formatMoney(portfolio.market)}</strong>
+          </div>
+          <div className="balance-meta-item">
+            <span>Расходы мес.</span>
             <strong className="money">{formatMoney(monthExpense)}</strong>
           </div>
           <div className="balance-meta-item">
-            <span>Доходы</span>
+            <span>Доходы мес.</span>
             <strong className="money pos">{formatMoney(monthIncome)}</strong>
           </div>
           <div className="balance-meta-item">
-            <span>Портфель</span>
-            <strong className="money">{formatMoney(portfolio.market)}</strong>
+            <span>Итог мес.</span>
+            <strong className={`money ${monthDelta >= 0 ? 'pos' : 'neg'}`}>
+              {formatSigned(monthDelta)}
+            </strong>
           </div>
           <div className="balance-meta-item">
             <span>PnL</span>
@@ -81,7 +124,7 @@ export function HomePage() {
       {chartData.length > 0 && (
         <section className="section">
           <div className="section-head">
-            <h2>Расходы</h2>
+            <h2>Куда ушли деньги</h2>
           </div>
           <div className="group" style={{ padding: 16 }}>
             <div className="bar-list">
@@ -116,13 +159,11 @@ export function HomePage() {
           {recent.length === 0 && <div className="empty">Пока нет операций</div>}
           {recent.map((tx) => {
             const cat = data.categories.find((c) => c.id === tx.categoryId)
-            const account = data.accounts.find((a) => a.id === tx.accountId)
-            const income = tx.type === 'income'
+            const income = tx.type === 'income' || (tx.type === 'transfer' && tx.transferKind === 'in')
+            const transfer = tx.type === 'transfer'
             return (
               <div className="row" key={tx.id}>
-                <div className={`avatar${income ? ' green' : ''}`}>
-                  {initials(tx.payee || cat?.name || accountKindLabel(account?.kind || 'card'))}
-                </div>
+                <TxIcon payee={tx.payee} categoryName={cat?.name} type={tx.type} />
                 <div className="row-body">
                   <div className="row-title">{tx.payee || cat?.name || 'Операция'}</div>
                   <div className="row-sub">
@@ -130,12 +171,12 @@ export function HomePage() {
                       day: 'numeric',
                       month: 'short',
                     })}
-                    {cat ? ` · ${cat.name}` : ''}
+                    {transfer ? ' · перевод' : cat ? ` · ${cat.name}` : ''}
                   </div>
                 </div>
                 <div className="row-right">
-                  <div className={`row-amount money ${income ? 'pos' : ''}`}>
-                    {income ? '+' : '−'}
+                  <div className={`row-amount money ${transfer ? 'muted-amt' : income ? 'pos' : ''}`}>
+                    {transfer ? (tx.transferKind === 'in' ? '+' : '−') : income ? '+' : '−'}
                     {formatMoney(tx.amount)}
                   </div>
                 </div>

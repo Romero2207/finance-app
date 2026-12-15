@@ -1,10 +1,15 @@
 import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
 import { useApp } from '../context/AppContext'
 import { accountKindLabel } from '../lib/labels'
+import { enableNotifications } from '../lib/notify'
 import { formatMoney } from '../lib/money'
+import { APP_VERSION } from '../lib/version'
 
 export function SettingsPage() {
   const { data, addAccount, downloadBackup, restoreBackup, resetDemo, updateAccount } = useApp()
+  const { user } = useAuth()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [kind, setKind] = useState<'card' | 'deposit' | 'cash' | 'broker'>('deposit')
@@ -27,20 +32,48 @@ export function SettingsPage() {
     setStatus('Счёт добавлен')
   }
 
-  async function requestNotify() {
-    if (!('Notification' in window)) {
-      setStatus('Уведомления недоступны')
-      return
-    }
-    const perm = await Notification.requestPermission()
-    setStatus(perm === 'granted' ? 'Уведомления включены' : 'Отклонено')
-  }
-
   return (
     <>
       <header className="page-head">
         <h1>Ещё</h1>
+        <span className="pill-tag">v{APP_VERSION}</span>
       </header>
+
+      <div className="group menu-list" style={{ marginBottom: 16 }}>
+        <Link className="row" to="/auth">
+          <div className="row-body">
+            <div className="row-title">Аккаунт</div>
+            <div className="row-sub">
+              {user ? `Вошли · синхронизация` : 'Войти или создать'}
+            </div>
+          </div>
+          <span className="link-quiet">→</span>
+        </Link>
+        <Link className="row" to="/import">
+          <div className="row-body">
+            <div className="row-title">Импорт</div>
+            <div className="row-sub">PDF / CSV выписки</div>
+          </div>
+          <span className="link-quiet">→</span>
+        </Link>
+        <button
+          type="button"
+          className="row"
+          onClick={() => {
+            void enableNotifications().then((r) => {
+              if (r === 'granted') setStatus('Уведомления включены')
+              else if (r === 'unsupported') setStatus('Уведомления недоступны в этом браузере')
+              else setStatus('Разрешите уведомления в настройках Chrome')
+            })
+          }}
+        >
+          <div className="row-body">
+            <div className="row-title">Уведомления</div>
+            <div className="row-sub">Напоминать про выписку</div>
+          </div>
+          <span className="link-quiet">→</span>
+        </button>
+      </div>
 
       <section className="section" style={{ marginTop: 0 }}>
         <div className="section-head">
@@ -133,34 +166,8 @@ export function SettingsPage() {
               }}
             />
           </label>
-          <button type="button" className="btn secondary" onClick={() => void requestNotify()}>
-            Уведомления
-          </button>
         </div>
       </section>
-
-      {data.rules.length > 0 && (
-        <section className="section">
-          <div className="section-head">
-            <h2>Правила</h2>
-            <span className="pill-tag">{data.rules.length}</span>
-          </div>
-          <div className="group">
-            {data.rules.slice(0, 6).map((r) => {
-              const cat = data.categories.find((c) => c.id === r.categoryId)
-              return (
-                <div className="row" key={r.id}>
-                  <div className="row-body">
-                    <div className="row-title">{r.pattern}</div>
-                    <div className="row-sub">{cat?.name || '—'}</div>
-                  </div>
-                  <span className="pill-tag">{r.hits}×</span>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      )}
 
       <section className="section">
         <button
