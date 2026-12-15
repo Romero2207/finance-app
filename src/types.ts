@@ -65,6 +65,7 @@ export interface Trade {
   fee: number
   accountId: string
   note?: string
+  importHash?: string
 }
 
 export interface AppSettings {

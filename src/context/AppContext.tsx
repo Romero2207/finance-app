@@ -13,6 +13,7 @@ import { importHash } from '../lib/hash'
 import { newId } from '../lib/id'
 import { computeHoldings, portfolioTotals } from '../lib/portfolio'
 import { learnRule, matchCategory } from '../lib/rules'
+import type { ParsedBrokerTrade } from '../lib/brokerPdf'
 import type {
   Account,
   AppData,
@@ -49,6 +50,10 @@ interface AppContextValue {
   restoreBackup: (raw: string) => void
   resetDemo: () => void
   markImported: (accountId: string) => void
+  importBrokerTrades: (
+    accountId: string,
+    trades: ParsedBrokerTrade[],
+  ) => { added: number; skipped: number }
 }
 
 const AppContext = createContext<AppContextValue | null>(null)
@@ -331,6 +336,75 @@ export function AppProvider({ children }: { children: ReactNode }) {
           a.id === accountId ? { ...a, lastImportAt: new Date().toISOString() } : a,
         ),
       }))
+    },
+    importBrokerTrades: (accountId, trades) => {
+      let added = 0
+      let skipped = 0
+      commit((prev) => {
+        const existing = new Set(
+          prev.trades.filter((t) => t.importHash).map((t) => t.importHash as string),
+        )
+        let securities = [...prev.securities]
+        const fresh: Trade[] = []
+
+        for (const row of trades) {
+          if (existing.has(row.importKey)) {
+            skipped++
+            continue
+          }
+          existing.add(row.importKey)
+
+          let sec = securities.find(
+            (s) => s.ticker.toUpperCase() === row.ticker.toUpperCase(),
+          )
+          if (!sec) {
+            sec = {
+              id: newId(),
+              ticker: row.ticker,
+              name: row.name,
+              currency: 'RUB',
+              lastPrice: row.price,
+              priceUpdatedAt: row.date,
+            }
+            securities.push(sec)
+          } else {
+            securities = securities.map((s) =>
+              s.id === sec!.id
+                ? {
+                    ...s,
+                    name: s.name || row.name,
+                    lastPrice: row.price,
+                    priceUpdatedAt: row.date,
+                  }
+                : s,
+            )
+          }
+
+          fresh.push({
+            id: newId(),
+            date: row.date,
+            securityId: sec.id,
+            side: row.side,
+            quantity: row.quantity,
+            price: row.price,
+            fee: row.fee,
+            accountId,
+            note: `${row.name} · сделка ${row.dealSum}`,
+            importHash: row.importKey,
+          })
+          added++
+        }
+
+        return {
+          ...prev,
+          securities,
+          trades: [...fresh, ...prev.trades],
+          accounts: prev.accounts.map((a) =>
+            a.id === accountId ? { ...a, lastImportAt: new Date().toISOString() } : a,
+          ),
+        }
+      })
+      return { added, skipped }
     },
   }
 

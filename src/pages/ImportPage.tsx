@@ -1,56 +1,91 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useApp } from '../context/AppContext'
+import { isBrokerReportText, parseBrokerReportText, type ParsedBrokerTrade } from '../lib/brokerPdf'
 import { parseBankCsv, type ParsedCsvRow } from '../lib/csv'
 import { formatMoney } from '../lib/money'
 import { extractPdfText } from '../lib/pdfText'
 import { parseTinkoffStatementText } from '../lib/tinkoffPdf'
 
 export function ImportPage() {
-  const { data, importRows, addTransaction, importDue } = useApp()
+  const { data, importRows, importBrokerTrades, addTransaction, importDue } = useApp()
+  const brokerAccount =
+    data.accounts.find((a) => a.kind === 'broker')?.id || data.accounts[0]?.id || ''
   const [accountId, setAccountId] = useState(data.accounts[0]?.id || '')
   const [tab, setTab] = useState<'file' | 'shot'>('file')
   const [status, setStatus] = useState('')
-  const [preview, setPreview] = useState<ParsedCsvRow[]>([])
-  const rowsRef = useRef<ParsedCsvRow[]>([])
+  const [mode, setMode] = useState<'bank' | 'broker' | null>(null)
+  const [bankPreview, setBankPreview] = useState<ParsedCsvRow[]>([])
+  const [brokerPreview, setBrokerPreview] = useState<ParsedBrokerTrade[]>([])
+  const bankRef = useRef<ParsedCsvRow[]>([])
+  const brokerRef = useRef<ParsedBrokerTrade[]>([])
   const sourceRef = useRef<'csv' | 'pdf'>('csv')
   const [shotAmount, setShotAmount] = useState('')
   const [shotPayee, setShotPayee] = useState('')
 
   async function onFile(file: File) {
     setStatus('Читаю…')
+    setBankPreview([])
+    setBrokerPreview([])
+    bankRef.current = []
+    brokerRef.current = []
+    setMode(null)
     try {
       const name = file.name.toLowerCase()
-      let rows: ParsedCsvRow[] = []
+      const isPdf = name.endsWith('.pdf') || file.type === 'application/pdf'
 
-      if (name.endsWith('.pdf') || file.type === 'application/pdf') {
+      if (isPdf) {
         const text = await extractPdfText(file)
-        rows = parseTinkoffStatementText(text)
+        if (isBrokerReportText(text) || /brokerskiy|брокерск/i.test(name)) {
+          const trades = parseBrokerReportText(text)
+          if (!trades.length) throw new Error('В брокерском отчёте не нашёл сделки')
+          brokerRef.current = trades
+          setBrokerPreview(trades.slice(0, 15))
+          setMode('broker')
+          setAccountId(brokerAccount)
+          setStatus(`Брокер: ${trades.length} сделок`)
+          return
+        }
+        const rows = parseTinkoffStatementText(text)
         sourceRef.current = 'pdf'
         if (!rows.length) {
-          throw new Error('В PDF не нашёл операции. Нужна выписка Т‑Банка или CSV.')
+          throw new Error('Не нашёл операции. Нужна выписка карты или брокерский отчёт Т‑Банка.')
         }
-      } else {
-        rows = parseBankCsv(await file.text())
-        sourceRef.current = 'csv'
+        bankRef.current = rows
+        setBankPreview(rows.slice(0, 12))
+        setMode('bank')
+        setStatus(`Карта: ${rows.length} операций`)
+        return
       }
 
-      rowsRef.current = rows
-      setPreview(rows.slice(0, 12))
-      setStatus(`${rows.length} операций`)
+      const rows = parseBankCsv(await file.text())
+      sourceRef.current = 'csv'
+      bankRef.current = rows
+      setBankPreview(rows.slice(0, 12))
+      setMode('bank')
+      setStatus(`CSV: ${rows.length} операций`)
     } catch (err) {
-      rowsRef.current = []
-      setPreview([])
       setStatus(err instanceof Error ? err.message : 'Ошибка файла')
     }
   }
 
   function commitImport() {
-    const rows = rowsRef.current
+    if (mode === 'broker') {
+      const trades = brokerRef.current
+      if (!trades.length || !accountId) return
+      const res = importBrokerTrades(accountId, trades)
+      setStatus(`Сделки: +${res.added} · дублей ${res.skipped}. Смотрите «Инвест».`)
+      setBrokerPreview([])
+      brokerRef.current = []
+      setMode(null)
+      return
+    }
+    const rows = bankRef.current
     if (!rows.length || !accountId) return
     const res = importRows(accountId, rows, sourceRef.current)
     setStatus(`+${res.added} · дублей ${res.skipped}`)
-    setPreview([])
-    rowsRef.current = []
+    setBankPreview([])
+    bankRef.current = []
+    setMode(null)
   }
 
   function onScreenshot(e: FormEvent) {
@@ -89,7 +124,7 @@ export function ImportPage() {
           className={tab === 'file' ? 'active' : ''}
           onClick={() => setTab('file')}
         >
-          Выписка
+          Файл
         </button>
         <button
           type="button"
@@ -103,12 +138,16 @@ export function ImportPage() {
       {tab === 'file' ? (
         <>
           <div className="sheet">
+            <p className="hint" style={{ marginTop: 0 }}>
+              Карта: выписка PDF/CSV. Брокер: «Брокерский отчёт» PDF из Т‑Инвестиций.
+            </p>
             <div className="field">
               <label>Счёт</label>
               <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
                 {data.accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
+                    {a.kind === 'broker' ? ' (брокер)' : ''}
                   </option>
                 ))}
               </select>
@@ -124,20 +163,17 @@ export function ImportPage() {
                 }}
               />
             </div>
-            <p className="hint">
-              Т‑Банк: «Выписка по счёту» (PDF) или история → CSV. Яндекс — CSV.
-            </p>
             {status && <p className="hint">{status}</p>}
           </div>
 
-          {preview.length > 0 && (
+          {bankPreview.length > 0 && (
             <>
               <section className="section">
                 <div className="section-head">
-                  <h2>Превью</h2>
+                  <h2>Превью карты</h2>
                 </div>
                 <div className="group">
-                  {preview.map((r, i) => (
+                  {bankPreview.map((r, i) => (
                     <div className="row" key={`${r.date}-${i}`}>
                       <div className="row-body">
                         <div className="row-title">{r.payee}</div>
@@ -155,6 +191,37 @@ export function ImportPage() {
               <div className="btn-stack">
                 <button type="button" className="btn" onClick={commitImport}>
                   Загрузить
+                </button>
+              </div>
+            </>
+          )}
+
+          {brokerPreview.length > 0 && (
+            <>
+              <section className="section">
+                <div className="section-head">
+                  <h2>Превью сделок</h2>
+                </div>
+                <div className="group">
+                  {brokerPreview.map((t, i) => (
+                    <div className="row" key={`${t.importKey}-${i}`}>
+                      <div className="row-body">
+                        <div className="row-title">
+                          {t.side === 'buy' ? 'Покупка' : 'Продажа'} {t.ticker}
+                        </div>
+                        <div className="row-sub">
+                          {new Date(t.date).toLocaleDateString('ru-RU')} · {t.quantity} шт ·{' '}
+                          {t.name}
+                        </div>
+                      </div>
+                      <div className="row-amount money">{formatMoney(t.dealSum)}</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+              <div className="btn-stack">
+                <button type="button" className="btn" onClick={commitImport}>
+                  В портфель
                 </button>
               </div>
             </>
