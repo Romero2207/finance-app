@@ -19,9 +19,13 @@ export function PortfolioPage() {
     setPriceStatus('Цены с Мосбиржи…')
     try {
       const res = await refreshPrices()
-      setPriceStatus(res.updated ? `Обновлено цен: ${res.updated}` : 'Не удалось получить котировки')
+      setPriceStatus(
+        res.updated
+          ? `Обновлено цен: ${res.updated}`
+          : 'Котировки не пришли. Проверьте сеть и нажмите ещё раз.',
+      )
     } catch {
-      setPriceStatus('Ошибка загрузки цен')
+      setPriceStatus('Ошибка загрузки цен (Мосбиржа)')
     } finally {
       setPricesLoading(false)
     }

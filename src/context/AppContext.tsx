@@ -520,11 +520,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const secs = data.securities
       if (!secs.length) return { updated: 0 }
       const prices = await fetchMoexPrices(
-        secs.map((s) => ({
-          ticker: s.ticker,
-          isin: s.isin,
-          moexSecid: s.moexSecid,
-        })),
+        secs.map((s) => {
+          const t = s.ticker.toUpperCase()
+          const isin = s.isin || (/^RU[0-9A-Z]{10}$/i.test(t) ? t : undefined)
+          const moexSecid =
+            s.moexSecid ||
+            (/^SU\d{5}RMFS\d$/i.test(t) ? t : undefined) ||
+            (/^RU[0-9A-Z]{10}$/i.test(t) ? t : undefined) ||
+            (/^[A-Z0-9]{1,6}$/.test(t) ? t : undefined)
+          return { ticker: s.ticker, isin, moexSecid }
+        }),
       )
       let updated = 0
       commit((prev) => ({
@@ -533,7 +538,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const px =
             prices.get(s.ticker.toUpperCase()) ||
             (s.isin ? prices.get(s.isin.toUpperCase()) : undefined) ||
-            (s.moexSecid ? prices.get(s.moexSecid.toUpperCase()) : undefined)
+            (s.moexSecid ? prices.get(s.moexSecid.toUpperCase()) : undefined) ||
+            (/^RU[0-9A-Z]{10}$/i.test(s.ticker) ? prices.get(s.ticker.toUpperCase()) : undefined)
           if (!px || px <= 0) return s
           updated++
           return { ...s, lastPrice: px, priceUpdatedAt: new Date().toISOString() }
