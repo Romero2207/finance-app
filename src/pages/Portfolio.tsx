@@ -16,12 +16,13 @@ export function PortfolioPage() {
 
   async function onRefreshPrices() {
     setPricesLoading(true)
-    setPriceStatus('Цены с Мосбиржи…')
+    setPriceStatus('Тяну цены (акции + облигации, до ~30 сек)…')
     try {
       const res = await refreshPrices()
+      const stillZero = holdings.filter((h) => !h.lastPrice).length
       setPriceStatus(
         res.updated
-          ? `Обновлено цен: ${res.updated}`
+          ? `Обновлено: ${res.updated}${stillZero ? ` · без цены: ${stillZero}` : ''}`
           : 'Котировки не пришли. Проверьте сеть и нажмите ещё раз.',
       )
     } catch {
