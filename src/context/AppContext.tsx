@@ -13,7 +13,11 @@ import { importHash } from '../lib/hash'
 import { newId } from '../lib/id'
 import { computeHoldings, portfolioTotals } from '../lib/portfolio'
 import { learnRule, matchCategory } from '../lib/rules'
-import type { ParsedBrokerTrade } from '../lib/brokerPdf'
+import {
+  guessPrice,
+  normalizeTicker,
+  type ParsedBrokerReport,
+} from '../lib/brokerPdf'
 import type {
   Account,
   AppData,
@@ -52,8 +56,8 @@ interface AppContextValue {
   markImported: (accountId: string) => void
   importBrokerTrades: (
     accountId: string,
-    trades: ParsedBrokerTrade[],
-  ) => { added: number; skipped: number }
+    report: ParsedBrokerReport,
+  ) => { added: number; skipped: number; positions: number }
 }
 
 const AppContext = createContext<AppContextValue | null>(null)
@@ -78,8 +82,9 @@ function recalcBalances(data: AppData): AppData {
     }
   }
 
-  // Broker cash from deposits/withdrawals not tied to securities qty
+  // Broker cash from deposits/withdrawals / deals (не из корректировок остатка 3.1)
   for (const t of data.trades) {
+    if (t.importHash?.startsWith('pos|')) continue
     if (t.side === 'deposit') {
       balances.set(t.accountId, (balances.get(t.accountId) || 0) + t.price)
     } else if (t.side === 'withdraw') {
@@ -337,49 +342,55 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ),
       }))
     },
-    importBrokerTrades: (accountId, trades) => {
+    importBrokerTrades: (accountId, report) => {
       let added = 0
       let skipped = 0
+      let positionsSynced = 0
       commit((prev) => {
         const existing = new Set(
           prev.trades.filter((t) => t.importHash).map((t) => t.importHash as string),
         )
         let securities = [...prev.securities]
         const fresh: Trade[] = []
+        const priceByTicker = new Map<string, number>()
 
-        for (const row of trades) {
+        const ensureSec = (ticker: string, name: string, price: number, at?: string) => {
+          const key = normalizeTicker(ticker)
+          let sec = securities.find((s) => normalizeTicker(s.ticker) === key)
+          if (!sec) {
+            sec = {
+              id: newId(),
+              ticker: key,
+              name,
+              currency: 'RUB',
+              lastPrice: price,
+              priceUpdatedAt: at || new Date().toISOString(),
+            }
+            securities.push(sec)
+          } else if (price > 0) {
+            securities = securities.map((s) =>
+              s.id === sec!.id
+                ? {
+                    ...s,
+                    name: s.name || name,
+                    lastPrice: price,
+                    priceUpdatedAt: at || s.priceUpdatedAt,
+                  }
+                : s,
+            )
+            sec = securities.find((s) => s.id === sec!.id)!
+          }
+          return sec
+        }
+
+        for (const row of report.trades) {
           if (existing.has(row.importKey)) {
             skipped++
             continue
           }
           existing.add(row.importKey)
-
-          let sec = securities.find(
-            (s) => s.ticker.toUpperCase() === row.ticker.toUpperCase(),
-          )
-          if (!sec) {
-            sec = {
-              id: newId(),
-              ticker: row.ticker,
-              name: row.name,
-              currency: 'RUB',
-              lastPrice: row.price,
-              priceUpdatedAt: row.date,
-            }
-            securities.push(sec)
-          } else {
-            securities = securities.map((s) =>
-              s.id === sec!.id
-                ? {
-                    ...s,
-                    name: s.name || row.name,
-                    lastPrice: row.price,
-                    priceUpdatedAt: row.date,
-                  }
-                : s,
-            )
-          }
-
+          priceByTicker.set(normalizeTicker(row.ticker), row.price)
+          const sec = ensureSec(row.ticker, row.name, row.price, row.date)
           fresh.push({
             id: newId(),
             date: row.date,
@@ -395,16 +406,69 @@ export function AppProvider({ children }: { children: ReactNode }) {
           added++
         }
 
+        // Черновые бумаги после сделок периода
+        let allTrades = [...fresh, ...prev.trades]
+        // Синхрон остатков из раздела 3.1 (весь портфель)
+        for (const pos of report.positions) {
+          const ticker = normalizeTicker(pos.ticker)
+          const tradePrice = priceByTicker.get(ticker)
+          const existingSec = securities.find((s) => normalizeTicker(s.ticker) === ticker)
+          const price = guessPrice(
+            ticker,
+            tradePrice || (existingSec && existingSec.lastPrice > 0 ? existingSec.lastPrice : 0),
+          )
+          const sec = ensureSec(pos.ticker, pos.name, price)
+          const holdingsNow = computeHoldings(securities, allTrades)
+          const cur = holdingsNow.find((h) => h.securityId === sec.id)?.quantity || 0
+          const delta = pos.quantity - cur
+          if (Math.abs(delta) < 1e-8) {
+            positionsSynced++
+            continue
+          }
+          const adjKey = `pos|${ticker}|${pos.quantity}`
+          // убрать старые корректировки остатка по этому тикеру
+          allTrades = allTrades.filter(
+            (t) => !(t.importHash && t.importHash.startsWith(`pos|${ticker}|`)),
+          )
+          const still = computeHoldings(securities, allTrades)
+          const cur2 = still.find((h) => h.securityId === sec.id)?.quantity || 0
+          const delta2 = pos.quantity - cur2
+          if (Math.abs(delta2) < 1e-8) {
+            positionsSynced++
+            continue
+          }
+          const side = delta2 > 0 ? 'buy' : 'sell'
+          const qty = Math.abs(delta2)
+          const px = price > 0 ? price : guessPrice(ticker)
+          allTrades = [
+            {
+              id: newId(),
+              date: new Date().toISOString(),
+              securityId: sec.id,
+              side,
+              quantity: qty,
+              price: px,
+              fee: 0,
+              accountId,
+              note: 'Остаток по брокерскому отчёту',
+              importHash: adjKey,
+            },
+            ...allTrades,
+          ]
+          positionsSynced++
+        }
+
+        // fresh trades already in allTrades; replace prev.trades with allTrades that aren't only old
         return {
           ...prev,
           securities,
-          trades: [...fresh, ...prev.trades],
+          trades: allTrades,
           accounts: prev.accounts.map((a) =>
             a.id === accountId ? { ...a, lastImportAt: new Date().toISOString() } : a,
           ),
         }
       })
-      return { added, skipped }
+      return { added, skipped, positions: positionsSynced }
     },
   }
 

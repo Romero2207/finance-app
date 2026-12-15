@@ -6,11 +6,22 @@ export type ParsedBrokerTrade = {
   ticker: string
   name: string
   quantity: number
-  /** Цена за штуку в рублях */
   price: number
   fee: number
   dealSum: number
   importKey: string
+}
+
+export type ParsedBrokerPosition = {
+  ticker: string
+  name: string
+  quantity: number
+  isin?: string
+}
+
+export type ParsedBrokerReport = {
+  trades: ParsedBrokerTrade[]
+  positions: ParsedBrokerPosition[]
 }
 
 function cleanSpaces(s: string) {
@@ -21,39 +32,39 @@ function parseNum(raw: string): number {
   return Math.abs(parseAmount(raw.replace(/\s/g, '')))
 }
 
+/** SU26252RMFS5 → SU26252; тикеры акций как есть */
+export function normalizeTicker(code: string): string {
+  const c = code.replace(/\s/g, '').toUpperCase()
+  const ofz = c.match(/^(SU\d{5})/)
+  if (ofz) return ofz[1]
+  return c
+}
+
 function splitNameTicker(raw: string): { name: string; ticker: string } {
   const s = cleanSpaces(raw)
   const ofz = s.match(/^(.*?)\s+(SU\d{5})\s*RMFS\d?\s*$/i)
-  if (ofz) return { name: cleanSpaces(ofz[1]), ticker: ofz[2].toUpperCase() }
+  if (ofz) return { name: cleanSpaces(ofz[1]), ticker: normalizeTicker(ofz[2]) }
 
   const isinSplit = s.match(/^(.*?)\s+(RU000[A-Z0-9]+)\s*([0-9A-Z]{4,})\s*$/i)
   if (isinSplit) {
     return {
       name: cleanSpaces(isinSplit[1]),
-      ticker: (isinSplit[2] + isinSplit[3]).toUpperCase().replace(/\s/g, ''),
+      ticker: normalizeTicker(isinSplit[2] + isinSplit[3]),
     }
   }
 
   const isin = s.match(/^(.*?)\s+(RU000[A-Z0-9]{10,})\s*$/i)
-  if (isin) return { name: cleanSpaces(isin[1]), ticker: isin[2].toUpperCase() }
+  if (isin) return { name: cleanSpaces(isin[1]), ticker: normalizeTicker(isin[2]) }
 
   const eq = s.match(/^(.*?)\s+([A-Z]{1,6})\s*$/)
-  if (eq) return { name: cleanSpaces(eq[1]) || eq[2], ticker: eq[2].toUpperCase() }
+  if (eq) return { name: cleanSpaces(eq[1]) || eq[2], ticker: normalizeTicker(eq[2]) }
 
-  return { name: s || 'Актив', ticker: (s.slice(0, 12) || 'ASSET').toUpperCase() }
+  return { name: s || 'Актив', ticker: normalizeTicker(s.slice(0, 12) || 'ASSET') }
 }
 
-/**
- * Парсер брокерского отчёта Т‑Банка / Т‑Инвестиций.
- * Сделки ММВБ Покупка/Продажа до раздела «2. Операции с денежными средствами».
- */
-export function parseBrokerReportText(text: string): ParsedBrokerTrade[] {
-  const flat = cleanSpaces(text)
-  if (!isBrokerReportText(flat)) return []
-
+function parseTrades(flat: string): ParsedBrokerTrade[] {
   const start = flat.search(/1\.1\s+Информация о совершенных|Отчет о сделках и операциях/i)
   let body = start >= 0 ? flat.slice(start) : flat
-  // Не режем на 1.2 — сделки 1.1 часто переносятся на следующую страницу после заголовка 1.2
   const end = body.search(/2\.\s+Операции с денежными средствами/i)
   if (end > 0) body = body.slice(0, end)
 
@@ -73,7 +84,6 @@ export function parseBrokerReportText(text: string): ParsedBrokerTrade[] {
     const { name, ticker } = splitNameTicker(assetRaw)
 
     const nums = [...chunk.matchAll(/(\d[\d\s]*[.,]\d{2})/g)].map((x) => parseNum(x[1]))
-    // [цена, кол-во, сумма без НКД, НКД, сумма сделки, ком.брокера, ком.биржи, ком.клир]
     if (nums.length < 5) continue
 
     const quantity = nums[1]
@@ -108,6 +118,70 @@ export function parseBrokerReportText(text: string): ParsedBrokerTrade[] {
   return trades
 }
 
+/** Раздел 3.1 — остатки бумаг на конец периода */
+export function parseBrokerPositions(text: string): ParsedBrokerPosition[] {
+  const flat = cleanSpaces(text)
+  const start = flat.search(/3\.1\s+Движение по ценным бумагам/i)
+  if (start < 0) return []
+  let body = flat.slice(start)
+  const end = body.search(/3\.2\s+Движение по производным|3\.3\s+Информация о позиционном|4\.1\s+Информация о ценных/i)
+  if (end > 0) body = body.slice(0, end)
+
+  // Name  CODE  ISIN  ТБанк  in  credit  debit  out  planned
+  // ISIN РФ: RU + 10 символов (всего 12), напр. RU0009029540 / RU000A0JPNM1
+  const re =
+    /([А-Яа-яA-Za-z0-9][А-Яа-яA-Za-z0-9\s.«»"\-–—]{0,60}?)\s+([A-Z0-9]{1,20})\s+(RU[0-9A-Z]{10})\s+ТБанк\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/gi
+
+  const map = new Map<string, ParsedBrokerPosition>()
+  for (const m of body.matchAll(re)) {
+    let name = cleanSpaces(m[1])
+      .replace(/^3\.1\s+Движение по ценным бумагам инвестора\s+/i, '')
+      .replace(/^.*?\d+\s+из\s+\d+\s+/i, '')
+      .replace(/^.*?ISIN\s+/i, '')
+      .trim()
+    // пропускаем строки-заголовки
+    if (!name || /наименование|входящий|исходящий|место хранения|код актива/i.test(name)) {
+      continue
+    }
+    const code = m[2]
+    const isin = m[3]
+    const out = Number(m[7])
+    const planned = Number(m[8])
+    const quantity = Math.max(out, planned)
+    if (!quantity) continue
+
+    let ticker = normalizeTicker(code)
+    // если код = ISIN, тикер = ISIN
+    if (code === isin || /^RU000/i.test(code)) {
+      ticker = normalizeTicker(isin)
+    }
+
+    const prev = map.get(ticker)
+    if (prev) {
+      prev.quantity = Math.max(prev.quantity, quantity)
+      if (name.length < prev.name.length) prev.name = name
+      continue
+    }
+    map.set(ticker, { ticker, name, quantity, isin })
+  }
+
+  return [...map.values()]
+}
+
+export function parseBrokerReport(text: string): ParsedBrokerReport {
+  const flat = cleanSpaces(text)
+  if (!isBrokerReportText(flat)) return { trades: [], positions: [] }
+  return {
+    trades: parseTrades(flat),
+    positions: parseBrokerPositions(flat),
+  }
+}
+
+/** @deprecated use parseBrokerReport */
+export function parseBrokerReportText(text: string): ParsedBrokerTrade[] {
+  return parseBrokerReport(text).trades
+}
+
 export function isBrokerReportText(text: string): boolean {
   const t = text.slice(0, 2500)
   return (
@@ -116,4 +190,11 @@ export function isBrokerReportText(text: string): boolean {
     /Отчет о сделках и операциях/i.test(t) ||
     /брокерск/i.test(t)
   )
+}
+
+export function guessPrice(ticker: string, fromTrades?: number): number {
+  if (fromTrades && fromTrades > 0) return fromTrades
+  if (/^SU\d{5}$/i.test(ticker)) return 850
+  if (/^RU000/i.test(ticker)) return 1000
+  return 0
 }

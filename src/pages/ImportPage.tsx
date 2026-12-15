@@ -1,6 +1,11 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useApp } from '../context/AppContext'
-import { isBrokerReportText, parseBrokerReportText, type ParsedBrokerTrade } from '../lib/brokerPdf'
+import {
+  isBrokerReportText,
+  parseBrokerReport,
+  type ParsedBrokerPosition,
+  type ParsedBrokerTrade,
+} from '../lib/brokerPdf'
 import { parseBankCsv, type ParsedCsvRow } from '../lib/csv'
 import { formatMoney } from '../lib/money'
 import { extractPdfText } from '../lib/pdfText'
@@ -16,8 +21,11 @@ export function ImportPage() {
   const [mode, setMode] = useState<'bank' | 'broker' | null>(null)
   const [bankPreview, setBankPreview] = useState<ParsedCsvRow[]>([])
   const [brokerPreview, setBrokerPreview] = useState<ParsedBrokerTrade[]>([])
+  const [posCount, setPosCount] = useState(0)
+  const [tradeCount, setTradeCount] = useState(0)
   const bankRef = useRef<ParsedCsvRow[]>([])
-  const brokerRef = useRef<ParsedBrokerTrade[]>([])
+  const brokerTradesRef = useRef<ParsedBrokerTrade[]>([])
+  const brokerPosRef = useRef<ParsedBrokerPosition[]>([])
   const sourceRef = useRef<'csv' | 'pdf'>('csv')
   const [shotAmount, setShotAmount] = useState('')
   const [shotPayee, setShotPayee] = useState('')
@@ -27,7 +35,10 @@ export function ImportPage() {
     setBankPreview([])
     setBrokerPreview([])
     bankRef.current = []
-    brokerRef.current = []
+    brokerTradesRef.current = []
+    brokerPosRef.current = []
+    setPosCount(0)
+    setTradeCount(0)
     setMode(null)
     try {
       const name = file.name.toLowerCase()
@@ -36,13 +47,20 @@ export function ImportPage() {
       if (isPdf) {
         const text = await extractPdfText(file)
         if (isBrokerReportText(text) || /brokerskiy|брокерск/i.test(name)) {
-          const trades = parseBrokerReportText(text)
-          if (!trades.length) throw new Error('В брокерском отчёте не нашёл сделки')
-          brokerRef.current = trades
-          setBrokerPreview(trades.slice(0, 15))
+          const report = parseBrokerReport(text)
+          if (!report.trades.length && !report.positions.length) {
+            throw new Error('В брокерском отчёте не нашёл сделки и позиции')
+          }
+          brokerTradesRef.current = report.trades
+          brokerPosRef.current = report.positions
+          setBrokerPreview(report.trades.slice(0, 12))
+          setPosCount(report.positions.length)
+          setTradeCount(report.trades.length)
           setMode('broker')
           setAccountId(brokerAccount)
-          setStatus(`Брокер: ${trades.length} сделок`)
+          setStatus(
+            `Брокер: ${report.trades.length} сделок · ${report.positions.length} позиций в портфеле`,
+          )
           return
         }
         const rows = parseTinkoffStatementText(text)
@@ -70,12 +88,18 @@ export function ImportPage() {
 
   function commitImport() {
     if (mode === 'broker') {
-      const trades = brokerRef.current
-      if (!trades.length || !accountId) return
-      const res = importBrokerTrades(accountId, trades)
-      setStatus(`Сделки: +${res.added} · дублей ${res.skipped}. Смотрите «Инвест».`)
+      const trades = brokerTradesRef.current
+      const positions = brokerPosRef.current
+      if ((!trades.length && !positions.length) || !accountId) return
+      const res = importBrokerTrades(accountId, { trades, positions })
+      setStatus(
+        `Сделки +${res.added} (дублей ${res.skipped}) · позиций ${res.positions}. Откройте «Инвест».`,
+      )
       setBrokerPreview([])
-      brokerRef.current = []
+      setPosCount(0)
+      setTradeCount(0)
+      brokerTradesRef.current = []
+      brokerPosRef.current = []
       setMode(null)
       return
     }
@@ -196,28 +220,36 @@ export function ImportPage() {
             </>
           )}
 
-          {brokerPreview.length > 0 && (
+          {(brokerPreview.length > 0 || posCount > 0) && mode === 'broker' && (
             <>
               <section className="section">
                 <div className="section-head">
-                  <h2>Превью сделок</h2>
+                  <h2>Портфель по отчёту</h2>
                 </div>
-                <div className="group">
-                  {brokerPreview.map((t, i) => (
-                    <div className="row" key={`${t.importKey}-${i}`}>
-                      <div className="row-body">
-                        <div className="row-title">
-                          {t.side === 'buy' ? 'Покупка' : 'Продажа'} {t.ticker}
+                <div className="sheet" style={{ marginBottom: 12 }}>
+                  <p className="hint" style={{ margin: 0 }}>
+                    Позиций в разделе 3.1: <strong>{posCount}</strong>. Сделок за период:{' '}
+                    <strong>{tradeCount}</strong>. Подтянем весь остаток бумаг, не только сделки.
+                  </p>
+                </div>
+                {brokerPreview.length > 0 && (
+                  <div className="group">
+                    {brokerPreview.map((t, i) => (
+                      <div className="row" key={`${t.importKey}-${i}`}>
+                        <div className="row-body">
+                          <div className="row-title">
+                            {t.side === 'buy' ? 'Покупка' : 'Продажа'} {t.ticker}
+                          </div>
+                          <div className="row-sub">
+                            {new Date(t.date).toLocaleDateString('ru-RU')} · {t.quantity} шт ·{' '}
+                            {t.name}
+                          </div>
                         </div>
-                        <div className="row-sub">
-                          {new Date(t.date).toLocaleDateString('ru-RU')} · {t.quantity} шт ·{' '}
-                          {t.name}
-                        </div>
+                        <div className="row-amount money">{formatMoney(t.dealSum)}</div>
                       </div>
-                      <div className="row-amount money">{formatMoney(t.dealSum)}</div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </section>
               <div className="btn-stack">
                 <button type="button" className="btn" onClick={commitImport}>
