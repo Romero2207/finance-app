@@ -39,6 +39,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
 
       - name: Install SDK packages
         run: |
@@ -50,54 +51,55 @@ jobs:
 
       - run: npm ci
 
-      - name: Install Bubblewrap CLI
-        run: npm install -g @bubblewrap/cli
-
-      - name: Configure Bubblewrap (non-interactive)
-        run: |
-          mkdir -p "$HOME/.bubblewrap"
-          cat > "$HOME/.bubblewrap/config.json" <<EOF
-          {
-            "jdkPath": "$JAVA_HOME",
-            "androidSdkPath": "$ANDROID_HOME"
-          }
-          EOF
-          cat "$HOME/.bubblewrap/config.json"
-
       - name: Generate TWA Android project
         run: node scripts/generate-twa-project.mjs
 
       - name: Verify keystore alias
         working-directory: twa
         run: |
-          SIGNING=$(cat signing.json)
           STORE_PASS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('signing.json','utf8')).storePassword)")
           KEYTOOL_OUT=$(keytool -list -v -keystore android.keystore -storepass "$STORE_PASS" 2>&1) || {
             echo "$KEYTOOL_OUT"
             exit 1
           }
           echo "$KEYTOOL_OUT" | head -n 40
-          echo "$KEYTOOL_OUT" | grep -q 'Alias name:'
+          echo "$KEYTOOL_OUT" | grep -q 'Alias name: android'
 
-      - name: Build and sign APK
+      - name: Assemble and sign release APK
         working-directory: twa
-        env:
-          BUBBLEWRAP_KEYSTORE_PASSWORD: svodka-twa-local
-          BUBBLEWRAP_KEY_PASSWORD: svodka-twa-local
-        run: bubblewrap build --skipPwaValidation
+        run: |
+          set -euo pipefail
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+          UNSIGNED=$(find app/build/outputs/apk -name '*.apk' | head -n 1)
+          echo "Unsigned APK: $UNSIGNED"
+          test -n "$UNSIGNED"
+          test -f "$UNSIGNED"
+
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$BUILD_TOOLS/zipalign" -f -v 4 "$UNSIGNED" app-release-aligned.apk
+
+          STORE_PASS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('signing.json','utf8')).storePassword)")
+          KEY_PASS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('signing.json','utf8')).keyPassword)")
+          ALIAS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('signing.json','utf8')).keyAlias)")
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks android.keystore \
+            --ks-key-alias "$ALIAS" \
+            --ks-pass "pass:$STORE_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out app-release-signed.apk \
+            app-release-aligned.apk
+
+          "$BUILD_TOOLS/apksigner" verify --verbose app-release-signed.apk
+          ls -lh app-release-signed.apk
 
       - name: Prepare APK
         run: |
           mkdir -p out
-          if [ -f twa/app-release-signed.apk ]; then
-            cp twa/app-release-signed.apk out/svodka.apk
-          elif [ -f twa/app-release-unsigned-aligned.apk ]; then
-            cp twa/app-release-unsigned-aligned.apk out/svodka.apk
-          else
-            echo "APK not found:"
-            ls -la twa/*.apk 2>/dev/null || true
-            exit 1
-          fi
+          cp twa/app-release-signed.apk out/svodka.apk
           ls -lh out/svodka.apk
 
       - uses: actions/upload-artifact@v4
