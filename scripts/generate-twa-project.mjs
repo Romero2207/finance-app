@@ -6,7 +6,10 @@ import http from 'http'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { TwaGenerator, TwaManifest, ConsoleLog } from '@bubblewrap/core'
+import { TwaGenerator, TwaManifest, ConsoleLog, fetchUtils } from '@bubblewrap/core'
+
+// fetch-h2 can hang on plain HTTP localhost; node-fetch works for local icon serve
+fetchUtils.setFetchEngine('node-fetch')
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const twaDir = path.join(root, 'twa')
