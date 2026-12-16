@@ -1,0 +1,91 @@
+/**
+ * Generates the Bubblewrap Android TWA project into twa/ (non-interactive).
+ * Serves local icons over HTTP so generation works before Pages deploy.
+ */
+import http from 'http'
+import fs from 'fs'
+import path from 'path'
+import { fileURLToPath } from 'url'
+import { TwaGenerator, TwaManifest, ConsoleLog } from '@bubblewrap/core'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const twaDir = path.join(root, 'twa')
+const publicDir = path.join(root, 'public')
+const iconPath = path.join(publicDir, 'icons', 'icon-512.png')
+
+if (!fs.existsSync(iconPath)) {
+  console.error('Missing', iconPath, '— run: node scripts/gen-twa-assets.mjs')
+  process.exit(1)
+}
+
+const mime = {
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+}
+
+const server = http.createServer((req, res) => {
+  const urlPath = decodeURIComponent((req.url || '/').split('?')[0])
+  const file = path.join(publicDir, urlPath.replace(/^\//, ''))
+  if (!file.startsWith(publicDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    res.writeHead(404)
+    res.end('not found')
+    return
+  }
+  const ext = path.extname(file)
+  res.writeHead(200, { 'Content-Type': mime[ext] || 'application/octet-stream' })
+  fs.createReadStream(file).pipe(res)
+})
+
+await new Promise((resolve, reject) => {
+  server.listen(0, '127.0.0.1', (err) => (err ? reject(err) : resolve()))
+})
+const { port } = server.address()
+const iconUrl = `http://127.0.0.1:${port}/icons/icon-512.png`
+
+const base = JSON.parse(fs.readFileSync(path.join(twaDir, 'twa-manifest.json'), 'utf8'))
+base.iconUrl = iconUrl
+base.maskableIconUrl = iconUrl
+delete base.webManifestUrl
+
+const manifest = new TwaManifest(base)
+const err = manifest.validate()
+if (err) {
+  server.close()
+  console.error('Invalid TWA manifest:', err)
+  process.exit(1)
+}
+
+// Keep keystore + signing.json; wipe generated Android project files
+const keep = new Set([
+  'android.keystore',
+  'signing.json',
+  'twa-manifest.json',
+  'icon-512.png',
+  '.gitignore',
+])
+for (const name of fs.readdirSync(twaDir)) {
+  if (keep.has(name)) continue
+  fs.rmSync(path.join(twaDir, name), { recursive: true, force: true })
+}
+
+const log = new ConsoleLog('generate-twa')
+const generator = new TwaGenerator()
+await generator.createTwaProject(twaDir, manifest, log)
+
+// Persist stable remote icon URLs in committed manifest (generation used localhost)
+await manifest.saveToFile(path.join(twaDir, 'twa-manifest.json'))
+const saved = JSON.parse(fs.readFileSync(path.join(twaDir, 'twa-manifest.json'), 'utf8'))
+saved.iconUrl = 'https://romero2207.github.io/finance-app/icons/icon-512.png'
+saved.maskableIconUrl = saved.iconUrl
+fs.writeFileSync(path.join(twaDir, 'twa-manifest.json'), JSON.stringify(saved, null, 2) + '\n')
+
+// Checksum so `bubblewrap build` does not prompt to regenerate
+const crypto = await import('crypto')
+const manifestPath = path.join(twaDir, 'twa-manifest.json')
+const sum = crypto.createHash('sha1').update(fs.readFileSync(manifestPath)).digest('hex')
+fs.writeFileSync(path.join(twaDir, 'manifest-checksum.txt'), sum)
+
+server.close()
+console.log('TWA project generated in', twaDir)

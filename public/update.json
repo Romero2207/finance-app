@@ -1,11 +1,11 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "notes": [
-    "Установка как Android‑приложение (APK)",
-    "Уведомление, когда вышла новая версия",
-    "Окно обновления: что изменилось, «Обновить» или «Позже»",
-    "APK собирается на GitHub и лежит в Releases"
+    "APK через TWA — иконка «Сводка» на телефоне",
+    "Данные только на устройстве (localStorage), без сервера",
+    "Уведомление об обновлении: «Обновить» или «Позже»",
+    "Скачать: download.html или Releases → apk-latest"
   ],
-  "apkUrl": "https://romero2207.github.io/finance-app/svodka.apk",
-  "publishedAt": "2026-12-16T09:24:19.583Z"
+  "apkUrl": "https://github.com/Romero2207/finance-app/releases/download/apk-latest/svodka.apk",
+  "publishedAt": "2026-12-16T12:21:02.714Z"
 }

@@ -10,16 +10,15 @@ const pkg = require(join(root, 'package.json'))
 
 const version = pkg.version
 const notes = [
-  'Установка как Android‑приложение (APK)',
-  'Уведомление, когда вышла новая версия',
-  'Окно обновления: что изменилось, «Обновить» или «Позже»',
-  'APK собирается на GitHub и лежит в Releases',
+  'APK через TWA — иконка «Сводка» на телефоне',
+  'Данные только на устройстве (localStorage), без сервера',
+  'Уведомление об обновлении: «Обновить» или «Позже»',
+  'Скачать: download.html или Releases → apk-latest',
 ]
 
-const repoName = (process.env.GITHUB_REPOSITORY || 'Romero2207/finance-app').split('/')[1]
 const apkUrl =
   process.env.APK_DOWNLOAD_URL ||
-  `https://romero2207.github.io/${repoName}/svodka.apk`
+  'https://github.com/Romero2207/finance-app/releases/download/apk-latest/svodka.apk'
 
 const payload = {
   version,

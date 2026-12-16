@@ -1,0 +1,7 @@
+# Generated Bubblewrap Android project — rebuilt in CI
+*
+!android.keystore
+!signing.json
+!twa-manifest.json
+!icon-512.png
+!.gitignore

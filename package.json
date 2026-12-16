@@ -1,7 +1,7 @@
 {
   "name": "finance-app",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,8 @@
     "prebuild": "node scripts/sync-update.mjs",
     "build": "tsc -b && vite build",
     "build:apk-web": "node scripts/sync-update.mjs && tsc -b && vite build",
-    "cap:sync": "npx cap sync android",
+    "twa:assets": "node scripts/gen-twa-assets.mjs",
+    "twa:generate": "node scripts/generate-twa-project.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -27,13 +28,17 @@
     "recharts": "^3.11.3"
   },
   "devDependencies": {
+    "@bubblewrap/core": "^1.28.1",
     "@capacitor/android": "^9.2.0",
     "@capacitor/cli": "^9.2.0",
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "node-forge": "^1.4.5",
     "oxlint": "^1.97.0",
+    "pngjs": "^7.0.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.3",
     "vite-plugin-pwa": "^2.0.0"

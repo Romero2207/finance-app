@@ -1,0 +1,7 @@
+{
+  "storePassword": "svodka-twa-local",
+  "keyPassword": "svodka-twa-local",
+  "keyAlias": "android",
+  "keystorePath": "android.keystore",
+  "sha256": "05:E1:8A:74:6D:F6:7D:99:EC:8F:F8:3E:96:00:E7:37:76:9B:7A:28:52:E7:39:41:42:D1:F0:B9:AB:14:EC:7E"
+}
