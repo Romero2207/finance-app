@@ -19,47 +19,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept licenses
-        run: yes | sdkmanager --licenses >/dev/null || true
-
       - run: npm ci
-
-      - name: Build Capacitor web + APK
-        run: |
-          npm run build:apk-web
-          npx cap sync android
-          chmod +x android/gradlew
-          cd android && ./gradlew assembleDebug --no-daemon --stacktrace
-          mkdir -p ../apk-out
-          cp app/build/outputs/apk/debug/app-debug.apk ../apk-out/svodka.apk
-          ls -lh ../apk-out/svodka.apk
-        env:
-          BASE_PATH: /
-
-      - name: Build web for GitHub Pages
-        run: npm run build
+      - run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
-
-      - name: Attach APK to site
-        run: |
-          cp apk-out/svodka.apk dist/svodka.apk
-          ls -lh dist/svodka.apk
-
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

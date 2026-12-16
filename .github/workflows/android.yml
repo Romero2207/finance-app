@@ -3,7 +3,6 @@ name: Build Android APK
 on:
   push:
     branches: [main, master]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -61,7 +60,8 @@ jobs:
           path: out/svodka.apk
           if-no-files-found: error
 
-      - name: Publish / update release apk-latest
+      - name: Publish release apk-latest
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
@@ -70,11 +70,4 @@ jobs:
           fail_on_unmatched_files: true
           make_latest: false
           body: |
-            Актуальный APK для Android.
-
-            **Скачать также с сайта (если релиз 404):**
-            https://romero2207.github.io/finance-app/svodka.apk
-
-            1. Скачайте файл
-            2. Разрешите установку из этого источника
-            3. Установите поверх предыдущей версии
+            APK для Android. Скачайте svodka.apk и установите на телефон.
