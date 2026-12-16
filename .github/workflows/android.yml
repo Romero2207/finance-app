@@ -1,0 +1,85 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - run: npm ci
+
+      - name: Build web for Capacitor
+        run: npm run build:apk-web
+        env:
+          BASE_PATH: /
+
+      - name: Capacitor sync
+        run: npx cap sync android
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/svodka.apk
+          cp out/svodka.apk "out/svodka-${{ github.ref_name }}.apk" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: svodka-apk
+          path: out/svodka.apk
+          if-no-files-found: error
+
+      - name: Publish rolling APK (main)
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: Сводка — последний APK
+          files: out/svodka.apk
+          make_latest: false
+          body: |
+            Актуальный APK (debug) для установки на Android.
+
+            1. Скачайте `svodka.apk`
+            2. Разрешите установку из этого источника
+            3. Установите — обновит предыдущую версию
+
+            Манифест: https://romero2207.github.io/finance-app/update.json
+
+      - name: Publish version tag release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/svodka.apk
+          generate_release_notes: true
+          body: |
+            APK для Android. Манифест: https://romero2207.github.io/finance-app/update.json

@@ -1,5 +1,6 @@
 const FLAG = 'svodka-notify-on'
 const LAST = 'svodka-notify-last'
+const LAST_UPDATE = 'svodka-notify-update'
 
 export function notificationsEnabled(): boolean {
   return localStorage.getItem(FLAG) === '1'
@@ -11,7 +12,7 @@ export async function enableNotifications(): Promise<'granted' | 'denied' | 'uns
   if (perm === 'granted') {
     localStorage.setItem(FLAG, '1')
     new Notification('Сводка', {
-      body: 'Напоминания включены. Подскажем, когда пора обновить выписку.',
+      body: 'Напоминания включены. Подскажем про выписку и обновления приложения.',
       tag: 'svodka-enabled',
     })
   }
@@ -27,5 +28,16 @@ export function maybeNotifyImportDue(names: string[]) {
   new Notification('Сводка', {
     body: `Пора обновить: ${names.join(', ')}`,
     tag: 'svodka-import-due',
+  })
+}
+
+export function maybeNotifyAppUpdate(version: string, summary: string) {
+  if (!notificationsEnabled()) return
+  if (!('Notification' in window) || Notification.permission !== 'granted') return
+  if (localStorage.getItem(LAST_UPDATE) === version) return
+  localStorage.setItem(LAST_UPDATE, version)
+  new Notification('Сводка — обновление', {
+    body: `v${version}: ${summary}`,
+    tag: 'svodka-app-update',
   })
 }

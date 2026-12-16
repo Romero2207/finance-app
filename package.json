@@ -1,15 +1,22 @@
 {
   "name": "finance-app",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "sync:update": "node scripts/sync-update.mjs",
+    "prebuild": "node scripts/sync-update.mjs",
     "build": "tsc -b && vite build",
+    "build:apk-web": "node scripts/sync-update.mjs && tsc -b && vite build",
+    "cap:sync": "npx cap sync android",
     "lint": "oxlint",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/browser": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
     "date-fns": "^4.4.0",
     "firebase": "^13.5.1",
     "nanoid": "^6.0.2",
@@ -20,6 +27,8 @@
     "recharts": "^3.11.3"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

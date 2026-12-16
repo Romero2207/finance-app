@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { CloudSync } from './components/CloudSync'
 import { Layout } from './components/Layout'
+import { UpdateModal } from './components/UpdateModal'
 import { AppProvider } from './context/AppContext'
 import { AuthProvider } from './context/AuthContext'
 import { AuthPage } from './pages/AuthPage'
@@ -16,6 +17,7 @@ export default function App() {
       <AppProvider>
         <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || '/'}>
           <CloudSync />
+          <UpdateModal />
           <Routes>
             <Route element={<Layout />}>
               <Route index element={<HomePage />} />

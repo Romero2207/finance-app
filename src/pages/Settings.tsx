@@ -5,6 +5,7 @@ import { useApp } from '../context/AppContext'
 import { accountKindLabel } from '../lib/labels'
 import { enableNotifications } from '../lib/notify'
 import { formatMoney } from '../lib/money'
+import { checkForAppUpdate } from '../lib/updateCheck'
 import { APP_VERSION } from '../lib/version'
 
 export function SettingsPage() {
@@ -109,10 +110,44 @@ export function SettingsPage() {
         >
           <div className="row-body">
             <div className="row-title">Уведомления</div>
-            <div className="row-sub">Напоминать про выписку</div>
+            <div className="row-sub">Выписка и новые версии приложения</div>
           </div>
           <span className="link-quiet">→</span>
         </button>
+        <button
+          type="button"
+          className="row"
+          onClick={() => {
+            setStatus('Проверяю обновления…')
+            localStorage.removeItem('svodka-update-snooze')
+            void checkForAppUpdate().then((u) => {
+              if (!u) {
+                setStatus(`У вас актуальная версия v${APP_VERSION}`)
+                return
+              }
+              setStatus(`Доступна v${u.version}`)
+              window.dispatchEvent(new CustomEvent('svodka-show-update', { detail: u }))
+            })
+          }}
+        >
+          <div className="row-body">
+            <div className="row-title">Проверить обновление</div>
+            <div className="row-sub">Сейчас v{APP_VERSION}</div>
+          </div>
+          <span className="link-quiet">→</span>
+        </button>
+        <a
+          className="row"
+          href="https://github.com/Romero2207/finance-app/releases/tag/apk-latest"
+          target="_blank"
+          rel="noreferrer"
+        >
+          <div className="row-body">
+            <div className="row-title">Скачать APK</div>
+            <div className="row-sub">Установка на Android</div>
+          </div>
+          <span className="link-quiet">→</span>
+        </a>
       </div>
 
       <section className="section" style={{ marginTop: 0 }}>
