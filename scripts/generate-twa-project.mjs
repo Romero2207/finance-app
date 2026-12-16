@@ -67,6 +67,7 @@ const keep = new Set([
   'twa-manifest.json',
   'icon-512.png',
   '.gitignore',
+  'overlays',
 ])
 for (const name of fs.readdirSync(twaDir)) {
   if (keep.has(name)) continue
@@ -82,7 +83,45 @@ await manifest.saveToFile(path.join(twaDir, 'twa-manifest.json'))
 const saved = JSON.parse(fs.readFileSync(path.join(twaDir, 'twa-manifest.json'), 'utf8'))
 saved.iconUrl = 'https://romero2207.github.io/finance-app/icons/icon-512.png'
 saved.maskableIconUrl = saved.iconUrl
+saved.enableSiteSettingsShortcut = false
 fs.writeFileSync(path.join(twaDir, 'twa-manifest.json'), JSON.stringify(saved, null, 2) + '\n')
+
+// Fullscreen WebView launcher (no share / open-in-browser Chrome toolbar)
+const overlaySrc = path.join(twaDir, 'overlays', 'LauncherActivity.java')
+const overlayDest = path.join(
+  twaDir,
+  'app',
+  'src',
+  'main',
+  'java',
+  'ru',
+  'svodka',
+  'app',
+  'LauncherActivity.java',
+)
+if (!fs.existsSync(overlaySrc)) {
+  server.close()
+  console.error('Missing overlay', overlaySrc)
+  process.exit(1)
+}
+fs.copyFileSync(overlaySrc, overlayDest)
+
+// Android 13+ notifications + allow installing downloaded APKs
+const manifestXmlPath = path.join(twaDir, 'app', 'src', 'main', 'AndroidManifest.xml')
+let manifestXml = fs.readFileSync(manifestXmlPath, 'utf8')
+if (!manifestXml.includes('POST_NOTIFICATIONS')) {
+  manifestXml = manifestXml.replace(
+    '<uses-permission android:name="android.permission.INTERNET"/>',
+    `<uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>`,
+  )
+}
+manifestXml = manifestXml.replace(
+  /android:manageSpaceActivity="com\.google\.androidbrowserhelper\.trusted\.ManageDataLauncherActivity"/,
+  '',
+)
+fs.writeFileSync(manifestXmlPath, manifestXml)
 
 // Checksum so `bubblewrap build` does not prompt to regenerate
 const crypto = await import('crypto')
@@ -91,4 +130,4 @@ const sum = crypto.createHash('sha1').update(fs.readFileSync(manifestPath)).dige
 fs.writeFileSync(path.join(twaDir, 'manifest-checksum.txt'), sum)
 
 server.close()
-console.log('TWA project generated in', twaDir)
+console.log('TWA project generated in', twaDir, '(WebView launcher overlay applied)')

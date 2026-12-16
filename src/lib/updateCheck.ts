@@ -78,12 +78,19 @@ export function isNativeApp(): boolean {
 }
 
 export async function openUpdateLink(apkUrl: string) {
-  try {
-    const { Browser } = await import('@capacitor/browser')
-    await Browser.open({ url: apkUrl })
-    return
-  } catch {
-    /* web or plugin missing */
-  }
-  window.open(apkUrl, '_blank', 'noopener,noreferrer')
+  // Prefer same-tab navigation so Android WebView / system can download the APK
+  // and offer install. Avoid Capacitor Browser / window.open (browser chrome).
+  const a = document.createElement('a')
+  a.href = apkUrl
+  a.rel = 'noopener'
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  // Fallback if click was ignored
+  window.setTimeout(() => {
+    if (document.visibilityState === 'visible') {
+      window.location.assign(apkUrl)
+    }
+  }, 400)
 }

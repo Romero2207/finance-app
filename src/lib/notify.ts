@@ -32,12 +32,22 @@ export function maybeNotifyImportDue(names: string[]) {
 }
 
 export function maybeNotifyAppUpdate(version: string, summary: string) {
-  if (!notificationsEnabled()) return
   if (!('Notification' in window) || Notification.permission !== 'granted') return
+  localStorage.setItem(FLAG, '1')
   if (localStorage.getItem(LAST_UPDATE) === version) return
   localStorage.setItem(LAST_UPDATE, version)
-  new Notification('Сводка — обновление', {
-    body: `v${version}: ${summary}`,
+  const n = new Notification('Сводка — обновление', {
+    body: `v${version}: ${summary}. Открой приложение → «Установить».`,
     tag: 'svodka-app-update',
+    requireInteraction: true,
   })
+  n.onclick = () => {
+    window.focus()
+    window.dispatchEvent(
+      new CustomEvent('svodka-show-update', {
+        detail: { version, notes: [summary] },
+      }),
+    )
+    n.close()
+  }
 }

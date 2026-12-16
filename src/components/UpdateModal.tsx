@@ -17,7 +17,17 @@ export function UpdateModal() {
     if (!remote) return
     setUpdate(remote)
     const summary = remote.notes[0] || 'Доступна новая версия'
-    maybeNotifyAppUpdate(remote.version, summary)
+    // Ask once when an update appears, then show system notification
+    if ('Notification' in window && Notification.permission === 'default') {
+      void Notification.requestPermission().then((perm) => {
+        if (perm === 'granted') {
+          localStorage.setItem('svodka-notify-on', '1')
+          maybeNotifyAppUpdate(remote.version, summary)
+        }
+      })
+    } else {
+      maybeNotifyAppUpdate(remote.version, summary)
+    }
   }, [])
 
   useEffect(() => {
@@ -69,7 +79,8 @@ export function UpdateModal() {
           <span className="update-from">← у вас v{APP_VERSION}</span>
         </h2>
         <p className="hint" style={{ marginTop: 0 }}>
-          Можно обновить сейчас или позже. Данные на телефоне не пропадут.
+          Нажми «Установить» — скачается APK, потом открой файл и подтверди установку поверх
+          текущей. Данные на телефоне не пропадут.
         </p>
         {update.notes.length > 0 && (
           <ul className="update-notes">
@@ -80,7 +91,7 @@ export function UpdateModal() {
         )}
         <div className="btn-stack" style={{ marginTop: 16 }}>
           <button type="button" className="btn" disabled={busy} onClick={() => void onUpdate()}>
-            {busy ? 'Открываю…' : update.apkUrl ? 'Скачать обновление' : 'Обновить'}
+            {busy ? 'Скачиваю…' : update.apkUrl ? 'Установить обновление' : 'Обновить'}
           </button>
           <button type="button" className="btn secondary" disabled={busy} onClick={onLater}>
             Позже
