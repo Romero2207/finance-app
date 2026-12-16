@@ -48,13 +48,6 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Point Gradle at SDK
-        run: |
-          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
-          # Capacitor template may ask for 37; pin to installed 35 for CI
-          sed -i 's/compileSdkVersion = 37/compileSdkVersion = 35/' android/variables.gradle
-          sed -i 's/targetSdkVersion = 37/targetSdkVersion = 35/' android/variables.gradle
-
       - run: npm ci
 
       - name: Build web for Capacitor
@@ -62,8 +55,11 @@ jobs:
         env:
           BASE_PATH: /
 
-      - name: Capacitor sync
-        run: npx cap sync android
+      - name: Copy web into Android project
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          npx cap copy android
+          npx cap update android || true
 
       - name: Assemble debug APK
         working-directory: android
@@ -91,5 +87,5 @@ jobs:
           fail_on_unmatched_files: true
           make_latest: false
           body: |
-            APK для Android. Скачайте svodka.apk и установите на телефон.
-            Также: Actions → Build Android APK → Artifacts.
+            APK для Android. Скачайте svodka.apk и установите.
+            Или: Actions → Build Android APK → Artifacts → svodka-apk.
