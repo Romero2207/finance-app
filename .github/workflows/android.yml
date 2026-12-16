@@ -55,11 +55,26 @@ jobs:
         env:
           BASE_PATH: /
 
-      - name: Copy web into Android project
+      - name: Inject web into Android assets
         run: |
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
-          npx cap copy android
-          npx cap update android || true
+          WEB_ASSETS="android/app/src/main/assets/public"
+          rm -rf "$WEB_ASSETS"
+          mkdir -p "$WEB_ASSETS"
+          cp -R dist/. "$WEB_ASSETS/"
+          mkdir -p android/app/src/main/assets
+          cp capacitor.config.ts android/app/src/main/assets/capacitor.config.json 2>/dev/null || true
+          node -e "
+            const fs=require('fs');
+            const cfg={appId:'ru.svodka.app',appName:'Сводка',webDir:'dist',server:{androidScheme:'https'}};
+            fs.writeFileSync('android/app/src/main/assets/capacitor.config.json', JSON.stringify(cfg));
+            const plugins={plugins:{App:{},Browser:{}}};
+            fs.writeFileSync('android/app/src/main/assets/capacitor.plugins.json', JSON.stringify([
+              {pkg:'@capacitor/app',classpath:'com.capacitorjs.plugins.app.AppPlugin'},
+              {pkg:'@capacitor/browser',classpath:'com.capacitorjs.plugins.browser.BrowserPlugin'}
+            ]));
+          "
+          ls -la "$WEB_ASSETS" | head
 
       - name: Assemble debug APK
         working-directory: android
