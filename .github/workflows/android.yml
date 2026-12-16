@@ -20,7 +20,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - uses: actions/setup-java@v4
@@ -60,25 +60,44 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
           WEB_ASSETS="android/app/src/main/assets/public"
           rm -rf "$WEB_ASSETS"
-          mkdir -p "$WEB_ASSETS"
+          mkdir -p "$WEB_ASSETS" android/app/src/main/assets
           cp -R dist/. "$WEB_ASSETS/"
-          mkdir -p android/app/src/main/assets
-          cp capacitor.config.ts android/app/src/main/assets/capacitor.config.json 2>/dev/null || true
-          node -e "
-            const fs=require('fs');
-            const cfg={appId:'ru.svodka.app',appName:'Сводка',webDir:'dist',server:{androidScheme:'https'}};
-            fs.writeFileSync('android/app/src/main/assets/capacitor.config.json', JSON.stringify(cfg));
-            const plugins={plugins:{App:{},Browser:{}}};
-            fs.writeFileSync('android/app/src/main/assets/capacitor.plugins.json', JSON.stringify([
-              {pkg:'@capacitor/app',classpath:'com.capacitorjs.plugins.app.AppPlugin'},
-              {pkg:'@capacitor/browser',classpath:'com.capacitorjs.plugins.browser.BrowserPlugin'}
-            ]));
-          "
+          node <<'NODE'
+          const fs = require('fs')
+          fs.writeFileSync(
+            'android/app/src/main/assets/capacitor.config.json',
+            JSON.stringify({
+              appId: 'ru.svodka.app',
+              appName: 'Сводка',
+              webDir: 'dist',
+              server: { androidScheme: 'https' },
+            }),
+          )
+          fs.writeFileSync(
+            'android/app/src/main/assets/capacitor.plugins.json',
+            JSON.stringify([
+              { pkg: '@capacitor/app', classpath: 'com.capacitorjs.plugins.app.AppPlugin' },
+              { pkg: '@capacitor/browser', classpath: 'com.capacitorjs.plugins.browser.BrowserPlugin' },
+            ]),
+          )
+          NODE
+          test -f android/app/src/main/res/xml/config.xml
           ls -la "$WEB_ASSETS" | head
 
       - name: Assemble debug APK
         working-directory: android
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee ../gradle-build.log
+          test -f app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload gradle log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: gradle-build.log
+          if-no-files-found: ignore
 
       - name: Prepare APK
         run: |
@@ -93,14 +112,18 @@ jobs:
           if-no-files-found: error
 
       - name: Publish release apk-latest
-        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
-          name: Сводка — последний APK
+          name: Сводка — скачать APK
           files: out/svodka.apk
           fail_on_unmatched_files: true
-          make_latest: false
+          make_latest: true
           body: |
-            APK для Android. Скачайте svodka.apk и установите.
-            Или: Actions → Build Android APK → Artifacts → svodka-apk.
+            ## Как установить с телефона
+            1. Открой эту страницу в Chrome на телефоне
+            2. Нажми на файл **svodka.apk**
+            3. Разреши установку из этого источника
+            4. Установи
+
+            Сайт приложения: https://romero2207.github.io/finance-app/
