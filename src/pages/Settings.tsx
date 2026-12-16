@@ -138,13 +138,25 @@ export function SettingsPage() {
         </button>
         <a
           className="row"
-          href="https://github.com/Romero2207/finance-app/releases/tag/apk-latest"
+          href="https://romero2207.github.io/finance-app/svodka.apk"
           target="_blank"
           rel="noreferrer"
         >
           <div className="row-body">
             <div className="row-title">Скачать APK</div>
-            <div className="row-sub">Установка на Android</div>
+            <div className="row-sub">Прямая ссылка с сайта</div>
+          </div>
+          <span className="link-quiet">→</span>
+        </a>
+        <a
+          className="row"
+          href="https://github.com/Romero2207/finance-app/actions"
+          target="_blank"
+          rel="noreferrer"
+        >
+          <div className="row-body">
+            <div className="row-title">Сборка GitHub Actions</div>
+            <div className="row-sub">Если ссылка ещё не готова — артефакт там</div>
           </div>
           <span className="link-quiet">→</span>
         </a>

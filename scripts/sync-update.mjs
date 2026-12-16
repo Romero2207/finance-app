@@ -16,10 +16,10 @@ const notes = [
   'APK собирается на GitHub и лежит в Releases',
 ]
 
-const repo = process.env.GITHUB_REPOSITORY || 'Romero2207/finance-app'
+const repoName = (process.env.GITHUB_REPOSITORY || 'Romero2207/finance-app').split('/')[1]
 const apkUrl =
   process.env.APK_DOWNLOAD_URL ||
-  `https://github.com/${repo}/releases/download/apk-latest/svodka.apk`
+  `https://romero2207.github.io/${repoName}/svodka.apk`
 
 const payload = {
   version,
