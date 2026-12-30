@@ -4,6 +4,7 @@ import { readTextFile } from './importer'
 import { extractPdfText } from './pdfText'
 import type { ParsedRow } from './rows'
 import { parseTinkoffStatementText } from './tinkoffPdf'
+import { isYandexStatementText, parseYandexStatementText } from './yandexPdf'
 
 export const STATEMENT_ACCEPT = '.pdf,.csv,application/pdf,text/csv'
 
@@ -20,6 +21,11 @@ export async function readStatement(file: File): Promise<Statement> {
     } catch {
       throw new Error('Не получилось открыть этот PDF.')
     }
+    if (isYandexStatementText(text)) {
+      const rows = parseYandexStatementText(text)
+      if (!rows.length) throw new Error('В выписке Яндекс Банка не нашлось операций.')
+      return { kind: 'bank', source: 'pdf', rows, head: text.slice(0, 1500) }
+    }
     const rows = parseTinkoffStatementText(text)
     // В обычной выписке тоже может встретиться «пополнение брокерского счёта».
     if (rows.length && !/Брокер:|Отчет о сделках и операциях/i.test(text.slice(0, 2500))) {
@@ -32,8 +38,13 @@ export async function readStatement(file: File): Promise<Statement> {
       }
       return { kind: 'broker', report }
     }
+    if (/Выписка по сч[её]ту/i.test(text) && /ТБанк|Т-Банк|Тинькофф/i.test(text)) {
+      throw new Error(
+        'В ежемесячной выписке Т-Банка нет списка операций. Скачай справку о движении средств.',
+      )
+    }
     throw new Error(
-      'Такую PDF-выписку пока не получается прочитать. Подходят выписки Т-Банка. Итог за месяц можно ввести вручную.',
+      'Такую PDF-выписку пока не получается прочитать. Подходят справка Т-Банка, выписка Яндекс Банка и брокерский отчёт. Итог за месяц можно ввести вручную.',
     )
   }
   if (!name.endsWith('.csv') && !name.endsWith('.txt') && !file.type.includes('csv')) {

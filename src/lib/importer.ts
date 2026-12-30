@@ -246,8 +246,11 @@ export function guessBank(
     (source === 'csv' && /сумма платежа|номер карты/i.test(head) && /кэшбэк|mcc/i.test(head)
       ? KNOWN_BANKS.find((b) => b.bank === 'tinkoff')
       : undefined) ||
-    (/яндекс банк|yandex bank/i.test(head) ? KNOWN_BANKS.find((b) => b.bank === 'yandex') : undefined) ||
-    // PDF карт сейчас читается только у Т-Банка.
+    (/яндекс банк|yandex bank|выписка по договору/i.test(head) ||
+    /описание операции дата и время дата карта|описание операции дата операции сумма в валюте/i.test(head)
+      ? KNOWN_BANKS.find((b) => b.bank === 'yandex')
+      : undefined) ||
+    // PDF Т-Банка: справка о движении средств и старая выписка.
     (source === 'pdf' ? KNOWN_BANKS.find((b) => b.bank === 'tinkoff') : undefined)
 
   if (known) {

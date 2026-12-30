@@ -13,9 +13,14 @@ export function toIsoDateRu(raw: string, time?: string): string | null {
   return `${y}-${mo}-${d}T${hh}:${mm}:00`
 }
 
+const DATE = String.raw`\d{2}\.\d{2}\.(?:\d{4}|\d{2})`
+const TIME = String.raw`\d{2}:\d{2}`
+const AMOUNT = String.raw`[+-]?\s*[\d ]+[.,]\d{2}`
+
 /**
  * Парсер текста из PDF-выписки Т‑Банка / Тинькофф.
  * pdf.js часто отдаёт всё одной строкой — ищем операции regex по всему тексту.
+ * Старые выписки: дата без века. Справка о движении средств: дата 30.12.2026 и сумма со знаком.
  */
 export function parseTinkoffStatementText(text: string): ParsedCsvRow[] {
   const flat = text
@@ -24,8 +29,10 @@ export function parseTinkoffStatementText(text: string): ParsedCsvRow[] {
     .replace(/\s+/g, ' ')
     .trim()
 
-  const rowRe =
-    /(\d{2}\.\d{2}\.\d{2})(?:\s+(\d{2}:\d{2}))?\s+(\d{2}\.\d{2}\.\d{2})\s+(\+?\s*[\d ]+[.,]\d{2})\s*₽\s+(\+?\s*[\d ]+[.,]\d{2})\s*₽\s+/g
+  const rowRe = new RegExp(
+    String.raw`(${DATE})(?:\s+(${TIME}))?\s+(${DATE})(?:\s+${TIME})?\s+(${AMOUNT})\s*₽\s+(${AMOUNT})\s*₽\s+`,
+    'g',
+  )
 
   const rows: ParsedCsvRow[] = []
   const matches = [...flat.matchAll(rowRe)]
@@ -34,30 +41,33 @@ export function parseTinkoffStatementText(text: string): ParsedCsvRow[] {
     const m = matches[i]
     const startDesc = (m.index ?? 0) + m[0].length
     const endDesc = i + 1 < matches.length ? (matches[i + 1].index ?? flat.length) : flat.length
-    let desc = flat.slice(startDesc, endDesc).trim()
-    // обрезаем хвосты вроде «1 of 3», заголовков следующей секции
-    desc = desc
-      .replace(/\s+\d+\s+of\s+\d+\s*$/i, '')
-      .replace(/\s+(Дата и время|Операции по карте|Баланс на).*$/i, '')
-      .replace(/\s+/g, ' ')
-      .replace(/\bRUS?\b$/i, '')
-      .trim()
+    const desc = cleanPayee(flat.slice(startDesc, endDesc))
 
     const [, dateOp, time, , amountAccount] = m
     const iso = toIsoDateRu(dateOp, time)
     if (!iso) continue
 
     const signedRaw = amountAccount.trim()
-    const positive = signedRaw.startsWith('+')
     const value = Math.abs(parseAmount(signedRaw.replace(/^\+\s*/, '')))
     if (!value) continue
 
     rows.push({
       date: iso,
-      amount: positive ? value : -value,
+      amount: signedRaw.startsWith('-') ? -value : signedRaw.startsWith('+') ? value : -value,
       payee: desc || 'Операция',
     })
   }
 
   return rows
+}
+
+function cleanPayee(raw: string): string {
+  return raw
+    .replace(/\s+\d+\s+of\s+\d+\s*$/i, '')
+    .replace(/\s+(?:Дата и время|Операции по карте|Баланс на|Пополнения:|Расходы:|С уважением|АО «ТБанк»).*$/i, '')
+    .replace(/\s+\d[\d ]*,\d{2}\s*₽\s*$/u, '')
+    .replace(/\s+(?:\d{4}|—)\s*$/u, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\bRUS?\b$/i, '')
+    .trim()
 }
