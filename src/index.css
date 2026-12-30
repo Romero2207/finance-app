@@ -370,3 +370,7 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 0.
   .dash { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
   .summary { grid-column: 1 / -1; }
 }
+
+.profile-row { display: flex; align-items: center; gap: 14px; }
+.profile-row .avatar { width: 44px; height: 44px; font-size: 1.1rem; }
+.brand small { display: block; font-size: 0.9rem; font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

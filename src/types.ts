@@ -83,6 +83,11 @@ export interface AppSettings {
   currency: 'RUB'
 }
 
+export interface Profile {
+  name: string
+  phone: string
+}
+
 export interface AppData {
   version: 1
   accounts: Account[]
@@ -92,4 +97,5 @@ export interface AppData {
   securities: Security[]
   trades: Trade[]
   settings: AppSettings
+  profile?: Profile
 }

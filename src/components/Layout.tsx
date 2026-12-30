@@ -12,7 +12,7 @@ const links = [
 
 export function Layout() {
   const { pathname } = useLocation()
-  const { demo, stopDemo } = useApp()
+  const { demo, stopDemo, storageError, data } = useApp()
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -21,7 +21,10 @@ export function Layout() {
   return (
     <div className="app-shell">
       <nav className="nav" aria-label="Навигация">
-        <div className="brand">Сводка</div>
+        <div className="brand">
+          Сводка
+          {data.profile?.name && <small>{data.profile.name}</small>}
+        </div>
         {links.map((l) => (
           <NavLink
             key={l.to}
@@ -38,6 +41,9 @@ export function Layout() {
         <p className="nav-foot">Данные хранятся только на этом устройстве</p>
       </nav>
       <main className={`content${pathname === '/' ? ' wide' : ''}`}>
+        {storageError && (
+          <p className="status" role="alert">Не удалось сохранить изменения на устройстве. Сохраните копию в настройках.</p>
+        )}
         {demo && (
           <div className="demo-note">
             <span>Это пример. Цифры выдуманы и не сохраняются.</span>

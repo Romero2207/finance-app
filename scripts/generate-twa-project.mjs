@@ -52,6 +52,11 @@ base.iconUrl = iconUrl
 base.maskableIconUrl = iconUrl
 delete base.webManifestUrl
 
+const shell = JSON.parse(fs.readFileSync(path.join(twaDir, 'shell.json'), 'utf8'))
+base.appVersionCode = shell.versionCode
+base.appVersionName = shell.versionName
+base.appVersion = shell.versionName
+
 const manifest = new TwaManifest(base)
 const err = manifest.validate()
 if (err) {
@@ -68,6 +73,7 @@ const keep = new Set([
   'icon-512.png',
   '.gitignore',
   'overlays',
+  'shell.json',
 ])
 for (const name of fs.readdirSync(twaDir)) {
   if (keep.has(name)) continue
@@ -114,14 +120,37 @@ if (!manifestXml.includes('POST_NOTIFICATIONS')) {
     '<uses-permission android:name="android.permission.INTERNET"/>',
     `<uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>`,
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>`,
   )
 }
 manifestXml = manifestXml.replace(
   /android:manageSpaceActivity="com\.google\.androidbrowserhelper\.trusted\.ManageDataLauncherActivity"/,
   '',
 )
+function patch(xml, from, to) {
+  if (!xml.includes(from)) throw new Error('AndroidManifest changed, not found: ' + from)
+  return xml.replace(from, to)
+}
+manifestXml = patch(
+  manifestXml,
+  'android:theme="@android:style/Theme.Translucent.NoTitleBar"',
+  'android:theme="@android:style/Theme.Material.Light.NoActionBar"',
+)
+manifestXml = patch(
+  manifestXml,
+  '<activity android:name="LauncherActivity"',
+  `<activity android:name="LauncherActivity"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"`,
+)
 fs.writeFileSync(manifestXmlPath, manifestXml)
+
+// Методы моста вызываются из JavaScript, сжатие кода их бы удалило.
+const gradlePath = path.join(twaDir, 'app', 'build.gradle')
+fs.writeFileSync(gradlePath, patch(fs.readFileSync(gradlePath, 'utf8'), 'minifyEnabled true', 'minifyEnabled false'))
 
 // Checksum so `bubblewrap build` does not prompt to regenerate
 const crypto = await import('crypto')

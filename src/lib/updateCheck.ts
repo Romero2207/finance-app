@@ -1,96 +1,130 @@
+import { isLegacyShell, native, onNative } from './native'
 import { APP_VERSION, isNewerVersion } from './version'
 
-export type RemoteUpdate = {
-  version: string
-  notes: string[]
-  apkUrl?: string
-  publishedAt?: string
-}
+export type AppUpdate =
+  | { kind: 'web'; version: string; notes: string[] }
+  | { kind: 'shell'; version: string; notes: string[] }
+  | { kind: 'legacy'; version: string; notes: string[] }
 
-const SNOOZE_KEY = 'svodka-update-snooze'
-const NOTIFIED_KEY = 'svodka-update-notified'
+// Новый ключ: отсрочка из прежней версии не должна скрывать переход на новую оболочку.
+const SNOOZE_KEY = 'svodka-update-later'
+const AUTO_KEY = 'svodka-auto-update'
+
+export const APK_URL = 'https://github.com/Romero2207/finance-app/releases/download/apk-latest/svodka.apk'
 
 export function snoozeUpdate(hours = 24) {
-  const until = Date.now() + hours * 60 * 60 * 1000
-  localStorage.setItem(SNOOZE_KEY, String(until))
+  localStorage.setItem(SNOOZE_KEY, String(Date.now() + hours * 3600 * 1000))
 }
 
 export function isUpdateSnoozed(): boolean {
-  const raw = localStorage.getItem(SNOOZE_KEY)
-  if (!raw) return false
-  const until = Number(raw)
-  if (!Number.isFinite(until) || until <= Date.now()) {
-    localStorage.removeItem(SNOOZE_KEY)
-    return false
-  }
-  return true
+  return Number(localStorage.getItem(SNOOZE_KEY) || 0) > Date.now()
 }
 
-export function markUpdateNotified(version: string) {
-  localStorage.setItem(NOTIFIED_KEY, version)
-}
-
-export function wasUpdateNotified(version: string): boolean {
-  return localStorage.getItem(NOTIFIED_KEY) === version
-}
-
-/** Живой манифест на GitHub Pages (не из кэша APK) */
-export const UPDATE_FEED_URL =
+const UPDATE_FEED_URL =
   (import.meta.env.VITE_UPDATE_URL as string | undefined) ||
   'https://romero2207.github.io/finance-app/update.json'
 
-export async function fetchRemoteUpdate(): Promise<RemoteUpdate | null> {
-  const urls = [
-    `${UPDATE_FEED_URL}?t=${Date.now()}`,
-    // запасной путь: рядом с приложением (PWA / Pages)
-    `${import.meta.env.BASE_URL || '/'}update.json?t=${Date.now()}`,
-  ]
-  for (const url of urls) {
+async function checkWeb(): Promise<AppUpdate | null> {
+  for (const url of [UPDATE_FEED_URL, `${import.meta.env.BASE_URL}update.json`]) {
     try {
-      const res = await fetch(url, { cache: 'no-store' })
+      const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' })
       if (!res.ok) continue
-      const data = (await res.json()) as RemoteUpdate
-      if (!data?.version) continue
-      return {
-        version: String(data.version),
-        notes: Array.isArray(data.notes) ? data.notes.map(String) : [],
-        apkUrl: data.apkUrl ? String(data.apkUrl) : undefined,
-        publishedAt: data.publishedAt,
-      }
+      const d = (await res.json()) as { version?: string; notes?: string[] }
+      if (!d?.version) continue
+      return isNewerVersion(String(d.version), APP_VERSION)
+        ? { kind: 'web', version: String(d.version), notes: (d.notes || []).map(String) }
+        : null
     } catch {
-      /* try next */
+      /* пробуем запасной адрес */
     }
   }
   return null
 }
 
-export async function checkForAppUpdate(): Promise<RemoteUpdate | null> {
-  if (isUpdateSnoozed()) return null
-  const remote = await fetchRemoteUpdate()
-  if (!remote) return null
-  if (!isNewerVersion(remote.version, APP_VERSION)) return null
-  return remote
+/** Новая оболочка выложена, только когда в релизе появился apk.json. */
+async function shellPublished(): Promise<boolean> {
+  try {
+    const res = await fetch('https://api.github.com/repos/Romero2207/finance-app/releases/tags/apk-latest')
+    if (!res.ok) return false
+    const r = (await res.json()) as { assets?: { name: string }[] }
+    return Boolean(r.assets?.some((a) => a.name === 'apk.json'))
+  } catch {
+    return false
+  }
 }
 
-export function isNativeApp(): boolean {
-  const w = window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }
-  return Boolean(w.Capacitor?.isNativePlatform?.())
-}
-
-export async function openUpdateLink(apkUrl: string) {
-  // Prefer same-tab navigation so Android WebView / system can download the APK
-  // and offer install. Avoid Capacitor Browser / window.open (browser chrome).
-  const a = document.createElement('a')
-  a.href = apkUrl
-  a.rel = 'noopener'
-  a.style.display = 'none'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  // Fallback if click was ignored
-  window.setTimeout(() => {
-    if (document.visibilityState === 'visible') {
-      window.location.assign(apkUrl)
+async function checkShell(): Promise<AppUpdate | null> {
+  const bridge = native()
+  if (!bridge) {
+    return isLegacyShell() && (await shellPublished())
+        ? {
+            kind: 'legacy',
+            version: '',
+            notes: [
+              'Дальше обновления будут ставиться прямо в приложении',
+              'Заработает выбор файлов выписок',
+              'Данные и профиль будут храниться надёжнее',
+            ],
+          }
+        : null
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => done(null), 15000)
+    const off = onNative('shell', (e) => {
+      if (e.state !== 'available') return done(null)
+      try {
+        const o = JSON.parse(e.value) as { versionName?: string; notes?: string[] }
+        done({ kind: 'shell', version: o.versionName || '', notes: o.notes || [] })
+      } catch {
+        done(null)
+      }
+    })
+    function done(u: AppUpdate | null) {
+      clearTimeout(timer)
+      off()
+      resolve(u)
     }
-  }, 400)
+    bridge!.checkUpdate()
+  })
+}
+
+export async function checkForAppUpdate(): Promise<AppUpdate | null> {
+  const [shell, web] = await Promise.all([checkShell(), checkWeb()])
+  return shell || web
+}
+
+export { checkWeb, checkShell }
+
+/** Автоматически применяем каждую версию один раз, чтобы не зациклить перезагрузку. */
+export function canAutoApply(version: string): boolean {
+  if (import.meta.env.DEV) return false
+  if (localStorage.getItem(AUTO_KEY) === version) return false
+  localStorage.setItem(AUTO_KEY, version)
+  return true
+}
+
+/** Сбрасывает кэш кода приложения и перезагружает его. Данные пользователя не трогаются. */
+export async function applyWebUpdate(): Promise<void> {
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}index.html?t=${Date.now()}`, { cache: 'reload' })
+    if (!res.ok) throw new Error('offline')
+    await Promise.all(
+      [import.meta.env.BASE_URL, window.location.href].map((u) =>
+        fetch(u, { cache: 'reload' }).catch(() => undefined),
+      ),
+    )
+  } catch {
+    throw new Error('Нет связи с сервером обновлений')
+  }
+  try {
+    const regs = (await navigator.serviceWorker?.getRegistrations()) || []
+    await Promise.all(regs.map((r) => r.unregister()))
+    if ('caches' in window) {
+      const keys = await caches.keys()
+      await Promise.all(keys.map((k) => caches.delete(k)))
+    }
+  } catch {
+    /* всё равно перезагружаем */
+  }
+  window.location.reload()
 }

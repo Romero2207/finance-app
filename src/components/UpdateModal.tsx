@@ -1,47 +1,70 @@
-import { useCallback, useEffect, useState } from 'react'
-import { maybeNotifyAppUpdate } from '../lib/notify'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { native, onNative } from '../lib/native'
 import {
-  checkForAppUpdate,
+  APK_URL,
+  applyWebUpdate,
+  canAutoApply,
+  checkShell,
+  checkWeb,
+  isUpdateSnoozed,
   snoozeUpdate,
-  type RemoteUpdate,
+  type AppUpdate,
 } from '../lib/updateCheck'
-import { APP_VERSION } from '../lib/version'
+
+type Phase = 'idle' | 'progress' | 'permission' | 'installing'
 
 export function UpdateModal() {
-  const [update, setUpdate] = useState<RemoteUpdate | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [update, setUpdate] = useState<AppUpdate | null>(null)
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [pct, setPct] = useState(0)
+  const [error, setError] = useState('')
+  const busy = useRef(false)
 
-  const runCheck = useCallback(async () => {
-    const remote = await checkForAppUpdate()
-    if (!remote) return
-    setUpdate(remote)
-    const summary = remote.notes[0] || 'Доступна новая версия'
-    // Ask once when an update appears, then show system notification
-    if ('Notification' in window && Notification.permission === 'default') {
-      void Notification.requestPermission().then((perm) => {
-        if (perm === 'granted') {
-          localStorage.setItem('svodka-notify-on', '1')
-          maybeNotifyAppUpdate(remote.version, summary)
-        }
-      })
-    } else {
-      maybeNotifyAppUpdate(remote.version, summary)
+  const runCheck = useCallback(async (startup: boolean) => {
+    if (busy.current) return
+    const web = await checkWeb()
+    if (web && startup && canAutoApply(web.version)) {
+      try {
+        await applyWebUpdate()
+        return
+      } catch {
+        /* покажем окно */
+      }
     }
+    if (isUpdateSnoozed()) return
+    const next = (await checkShell()) || web
+    if (next) setUpdate(next)
   }, [])
 
   useEffect(() => {
-    const t = window.setTimeout(() => void runCheck(), 1200)
+    void runCheck(true)
     const onVis = () => {
-      if (document.visibilityState === 'visible') void runCheck()
+      if (document.visibilityState === 'visible') void runCheck(false)
     }
     const onShow = (e: Event) => {
-      const detail = (e as CustomEvent<RemoteUpdate>).detail
-      if (detail?.version) setUpdate(detail)
+      const d = (e as CustomEvent<AppUpdate>).detail
+      if (d?.kind) {
+        setError('')
+        setPhase('idle')
+        setUpdate(d)
+      }
     }
+    const off = onNative('update', (e) => {
+      if (e.state === 'progress') {
+        setPhase('progress')
+        setPct(Number(e.value) || 0)
+      } else if (e.state === 'permission' || e.state === 'installing') {
+        setPhase(e.state)
+      } else {
+        busy.current = false
+        setPhase('idle')
+        if (e.state === 'error') setError(e.value)
+      }
+    })
     document.addEventListener('visibilitychange', onVis)
     window.addEventListener('svodka-show-update', onShow)
     return () => {
-      window.clearTimeout(t)
+      off()
       document.removeEventListener('visibilitychange', onVis)
       window.removeEventListener('svodka-show-update', onShow)
     }
@@ -50,27 +73,50 @@ export function UpdateModal() {
   if (!update) return null
 
   function onUpdate() {
-    setBusy(true)
-    snoozeUpdate(1)
-    window.location.reload()
+    if (!update) return
+    setError('')
+    if (update.kind === 'legacy') {
+      window.location.assign(APK_URL)
+      return
+    }
+    busy.current = true
+    setPct(0)
+    setPhase('progress')
+    if (update.kind === 'shell') {
+      native()?.installUpdate()
+    } else {
+      applyWebUpdate().catch((err: Error) => {
+        busy.current = false
+        setPhase('idle')
+        setError(err.message)
+      })
+    }
   }
 
   function onLater() {
-    snoozeUpdate(24)
+    snoozeUpdate(update?.kind === 'legacy' ? 72 : 24)
     setUpdate(null)
+    setPhase('idle')
+    setError('')
   }
+
+  const status =
+    phase === 'progress'
+      ? update.kind === 'shell'
+        ? `Скачиваю обновление… ${pct}%`
+        : 'Обновляю…'
+      : phase === 'permission'
+        ? 'Один раз разрешите «Сводке» устанавливать обновления и вернитесь назад.'
+        : phase === 'installing'
+          ? 'Устанавливаю. Если телефон спросит, подтвердите. После установки приложение закроется, откройте его снова.'
+          : ''
 
   return (
     <div className="update-overlay" role="dialog" aria-modal="true" aria-labelledby="update-title">
       <div className="update-card">
-        <div className="update-kicker">Обновление приложения</div>
         <h2 id="update-title">
-          v{update.version}{' '}
-          <span className="update-from">← у вас v{APP_VERSION}</span>
+          Доступно обновление {update.version && <span className="update-from">{update.version}</span>}
         </h2>
-        <p className="hint" style={{ marginTop: 0 }}>
-          Нажми «Обновить». Приложение перезагрузится, данные на телефоне останутся.
-        </p>
         {update.notes.length > 0 && (
           <ul className="update-notes">
             {update.notes.map((n) => (
@@ -78,13 +124,38 @@ export function UpdateModal() {
             ))}
           </ul>
         )}
+        <p className="hint">
+          {update.kind === 'legacy'
+            ? 'Один раз нужно скачать файл и открыть его. Устанавливайте поверх, не удаляя приложение, тогда данные сохранятся.'
+            : 'Ваши данные останутся на месте.'}
+        </p>
+        {status && (
+          <div role="status">
+            <p className="hint">{status}</p>
+            {phase === 'progress' && update.kind === 'shell' && (
+              <div className="track" style={{ marginTop: 8 }}>
+                <div className="fill" style={{ width: `${pct}%`, background: 'var(--accent)' }} />
+              </div>
+            )}
+          </div>
+        )}
+        {error && <p className="hint neg" role="alert">{error}</p>}
         <div className="btn-stack" style={{ marginTop: 16 }}>
-          <button type="button" className="btn" disabled={busy} onClick={onUpdate}>
-            {busy ? 'Обновляю…' : 'Обновить'}
+          <button type="button" className="btn" disabled={phase !== 'idle'} onClick={onUpdate}>
+            {update.kind === 'legacy' ? 'Скачать' : error ? 'Попробовать ещё раз' : 'Обновить'}
           </button>
-          <button type="button" className="btn secondary" disabled={busy} onClick={onLater}>
-            Позже
-          </button>
+          {phase !== 'progress' && (
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={() => {
+                busy.current = false
+                onLater()
+              }}
+            >
+              Позже
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -1,15 +1,15 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import { useNavigate } from 'react-router-dom'
+import { ProfileCard } from '../components/ProfileCard'
+import { native } from '../lib/native'
 import { useApp } from '../context/AppContext'
 import { accountKindLabel } from '../lib/labels'
 import { enableNotifications } from '../lib/notify'
-import { checkForAppUpdate } from '../lib/updateCheck'
+import { APK_URL, checkForAppUpdate } from '../lib/updateCheck'
 import { APP_VERSION } from '../lib/version'
 
 export function SettingsPage() {
   const { data, addAccount, downloadBackup, restoreBackup, resetDemo, updateAccount, demo, startDemo } = useApp()
-  const { session, phoneLabel, logout } = useAuth()
   const navigate = useNavigate()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
@@ -41,6 +41,11 @@ export function SettingsPage() {
       </header>
 
       {status && <p className="status" role="status">{status}</p>}
+
+      <section className="section">
+        <div className="section-head"><h2>Профиль</h2></div>
+        <ProfileCard />
+      </section>
 
       <section className="section">
         <div className="section-head">
@@ -130,7 +135,7 @@ export function SettingsPage() {
                 type="button"
                 className="link-danger"
                 onClick={() => {
-                  if (confirm('Удалить все данные на этом устройстве?')) {
+                  if (confirm('Удалить все операции и счета на этом устройстве? Профиль останется.')) {
                     resetDemo()
                     setStatus('Данные удалены')
                   }
@@ -153,13 +158,13 @@ export function SettingsPage() {
               void enableNotifications().then((r) => {
                 if (r === 'granted') setStatus('Уведомления включены')
                 else if (r === 'unsupported') setStatus('Уведомления недоступны в этом браузере')
-                else setStatus('Разрешите уведомления в настройках браузера')
+                else setStatus('Разрешите уведомления для «Сводки» в настройках устройства')
               })
             }}
           >
             <div className="row-body">
               <div className="row-title">Включить уведомления</div>
-              <div className="row-sub">Напоминания о выписках и новых версиях</div>
+              <div className="row-sub">Напоминания о новых выписках</div>
             </div>
           </button>
           <button
@@ -167,45 +172,22 @@ export function SettingsPage() {
             className="row"
             onClick={() => {
               setStatus('Проверяю обновления…')
-              localStorage.removeItem('svodka-update-snooze')
               void checkForAppUpdate().then((u) => {
                 if (!u) {
                   setStatus(`У вас последняя версия v${APP_VERSION}`)
                   return
                 }
-                setStatus(`Доступна v${u.version}`)
+                setStatus('')
                 window.dispatchEvent(new CustomEvent('svodka-show-update', { detail: u }))
               })
             }}
           >
             <div className="row-body"><div className="row-title">Проверить обновления</div></div>
           </button>
-          <a className="row" href="https://github.com/Romero2207/finance-app/releases/download/apk-latest/svodka.apk" rel="noopener">
-            <div className="row-body"><div className="row-title">Скачать приложение для Android</div></div>
-          </a>
-        </div>
-      </section>
-
-      <section className="section">
-        <div className="section-head"><h2>Профиль</h2></div>
-        <div className="sheet">
-          {session ? (
-            <>
-              <div className="muted">Вы вошли</div>
-              <div style={{ fontSize: '1.15rem', fontWeight: 600, margin: '4px 0 14px' }}>{phoneLabel}</div>
-              <div className="btn-row">
-                <Link className="btn secondary" to="/auth">Профиль</Link>
-                <button type="button" className="btn danger" onClick={() => { logout(); setStatus('Вы вышли из профиля') }}>Выйти</button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="muted" style={{ marginTop: 0 }}>Входить необязательно. Профиль хранится на этом устройстве.</p>
-              <div className="btn-row">
-                <Link className="btn secondary" to="/auth">Войти</Link>
-                <Link className="btn secondary" to="/auth?mode=register">Создать</Link>
-              </div>
-            </>
+          {!native() && (
+            <a className="row" href={APK_URL} rel="noopener">
+              <div className="row-body"><div className="row-title">Скачать приложение для Android</div></div>
+            </a>
           )}
         </div>
       </section>

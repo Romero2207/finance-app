@@ -4,6 +4,7 @@
 !signing.json
 !twa-manifest.json
 !icon-512.png
+!shell.json
 !overlays/
 !overlays/**
 !.gitignore

@@ -7,7 +7,8 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { exportBackup, loadData, parseBackup, saveData } from '../data/store'
+import { exportBackup, loadData, parseBackup, resetData, saveData } from '../data/store'
+import { native } from '../lib/native'
 import { createDemoData } from '../data/demo'
 import { latestMonth } from '../lib/analysis'
 import { guessCategory } from '../lib/categories'
@@ -26,6 +27,7 @@ import type {
   Account,
   AppData,
   Category,
+  Profile,
   Security,
   Trade,
   Transaction,
@@ -63,6 +65,8 @@ interface AppContextValue {
   /** Возвращает число других операций, которым тоже назначена статья. */
   setCategory: (txId: string, categoryId: string) => number
   addCategory: (c: Omit<Category, 'id'> & { id?: string }) => void
+  saveProfile: (profile: Profile) => void
+  storageError: boolean
   downloadBackup: () => void
   restoreBackup: (raw: string) => void
   resetDemo: () => void
@@ -152,12 +156,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const dataRef = useRef(data)
   const realRef = useRef<AppData | null>(null)
   const [demo, setDemo] = useState(false)
+  const [storageError, setStorageError] = useState(false)
   const [pickedMonth, setMonth] = useState<string | null>(null)
   const month = pickedMonth || latestMonth(data.transactions)
 
   const replace = useCallback((next: AppData) => {
     dataRef.current = next
-    if (!realRef.current) saveData(next)
+    if (!realRef.current) setStorageError(!saveData(next))
     setData(next)
   }, [])
 
@@ -357,25 +362,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
         categories: [...prev.categories, { ...c, id: c.id || newId() }],
       }))
     },
+    storageError,
+    saveProfile: (profile) => {
+      commit((prev) => ({ ...prev, profile }))
+    },
     downloadBackup: () => {
-      const blob = new Blob([exportBackup(data)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
+      const name = `svodka-backup-${new Date().toISOString().slice(0, 10)}.json`
+      const json = exportBackup(dataRef.current)
+      const bridge = native()
+      if (bridge) {
+        bridge.saveFile(name, json)
+        return
+      }
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
       const a = document.createElement('a')
       a.href = url
-      a.download = `svodka-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.download = name
       a.click()
-      URL.revokeObjectURL(url)
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
     },
     restoreBackup: (raw) => {
       const parsed = parseBackup(raw)
       setMonth(null)
-      replace(recalcBalances(parsed))
+      replace(recalcBalances({ ...parsed, profile: parsed.profile ?? dataRef.current.profile }))
     },
     resetDemo: () => {
       if (realRef.current) return
-      localStorage.removeItem('svodka-data-v1')
       setMonth(null)
-      replace(loadData())
+      replace(resetData(dataRef.current.profile))
     },
     markImported: (accountId) => {
       commit((prev) => ({
