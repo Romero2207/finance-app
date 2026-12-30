@@ -2,17 +2,20 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
 import { exportBackup, loadData, parseBackup, saveData } from '../data/store'
-import { classifyOperation } from '../lib/classify'
-import { importHash } from '../lib/hash'
+import { createDemoData } from '../data/demo'
+import { latestMonth } from '../lib/analysis'
+import { guessCategory } from '../lib/categories'
+import { applyImport, applyManualTotals, type ImportResult, type ManualTotal } from '../lib/importer'
+import type { ParsedRow } from '../lib/rows'
 import { newId } from '../lib/id'
 import { computeHoldings, portfolioTotals } from '../lib/portfolio'
-import { learnRule, matchCategory } from '../lib/rules'
+import { extractPattern, learnRule } from '../lib/rules'
 import {
   guessPrice,
   normalizeTicker,
@@ -39,17 +42,26 @@ interface AppContextValue {
   addTransaction: (tx: Omit<Transaction, 'id'> & { id?: string }) => void
   updateTransaction: (id: string, patch: Partial<Transaction>) => void
   removeTransaction: (id: string) => void
-  addAccount: (account: Omit<Account, 'id'> & { id?: string }) => void
+  addAccount: (account: Omit<Account, 'id'> & { id?: string }) => string
   updateAccount: (id: string, patch: Partial<Account>) => void
   importRows: (
     accountId: string,
-    rows: { date: string; amount: number; payee: string; note?: string }[],
+    rows: ParsedRow[],
     source?: 'csv' | 'pdf',
-  ) => { added: number; skipped: number }
+    replaceTotals?: boolean,
+  ) => Omit<ImportResult, 'data'>
+  saveManualTotals: (month: string, totals: ManualTotal[]) => void
+  setOwnTransfer: (txId: string, own: boolean) => void
+  month: string
+  setMonth: (month: string) => void
+  demo: boolean
+  startDemo: () => void
+  stopDemo: () => void
   addSecurity: (s: Omit<Security, 'id'> & { id?: string }) => void
   updateSecurity: (id: string, patch: Partial<Security>) => void
   addTrade: (t: Omit<Trade, 'id'> & { id?: string }) => void
-  setCategory: (txId: string, categoryId: string) => void
+  /** Возвращает число других операций, которым тоже назначена статья. */
+  setCategory: (txId: string, categoryId: string) => number
   addCategory: (c: Omit<Category, 'id'> & { id?: string }) => void
   downloadBackup: () => void
   restoreBackup: (raw: string) => void
@@ -130,16 +142,31 @@ function recalcBalances(data: AppData): AppData {
   }
 }
 
+function kindIds(d: AppData, type: Transaction['type']) {
+  return new Set(d.categories.filter((c) => c.kind === type).map((c) => c.id))
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<AppData>(() => loadData())
+  // Свежие данные нужны сразу, когда подряд загружается несколько выписок.
+  const dataRef = useRef(data)
+  const realRef = useRef<AppData | null>(null)
+  const [demo, setDemo] = useState(false)
+  const [pickedMonth, setMonth] = useState<string | null>(null)
+  const month = pickedMonth || latestMonth(data.transactions)
 
-  useEffect(() => {
-    saveData(data)
-  }, [data])
-
-  const commit = useCallback((updater: (prev: AppData) => AppData) => {
-    setData((prev) => recalcBalances(updater(prev)))
+  const replace = useCallback((next: AppData) => {
+    dataRef.current = next
+    if (!realRef.current) saveData(next)
+    setData(next)
   }, [])
+
+  const commit = useCallback(
+    (updater: (prev: AppData) => AppData) => {
+      replace(recalcBalances(updater(dataRef.current)))
+    },
+    [replace],
+  )
 
   const holdings = useMemo(
     () => computeHoldings(data.securities, data.trades),
@@ -178,15 +205,57 @@ export function AppProvider({ children }: { children: ReactNode }) {
     monthExpense,
     monthIncome,
     importDue,
+    month,
+    setMonth,
+    demo,
+    startDemo: () => {
+      if (realRef.current) return
+      realRef.current = dataRef.current
+      setDemo(true)
+      setMonth(null)
+      replace(recalcBalances(createDemoData()))
+    },
+    stopDemo: () => {
+      const real = realRef.current
+      if (!real) return
+      realRef.current = null
+      setDemo(false)
+      setMonth(null)
+      replace(real)
+    },
+    saveManualTotals: (m, totals) => {
+      commit((prev) => applyManualTotals(prev, m, totals))
+      setMonth(m)
+    },
+    setOwnTransfer: (txId, own) => {
+      commit((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((t) => {
+          if (t.id !== txId) return t
+          const incoming = t.type === 'transfer' ? t.transferKind === 'in' : t.type === 'income'
+          if (own) {
+            return { ...t, type: 'transfer', transferKind: incoming ? 'in' : 'out', categoryId: undefined, typeLocked: true }
+          }
+          const type = incoming ? 'income' : 'expense'
+          return {
+            ...t,
+            type,
+            transferKind: undefined,
+            toAccountId: undefined,
+            typeLocked: true,
+            categoryId: guessCategory(t.payee, type, prev.categories, prev.rules, t.note),
+          }
+        }),
+      }))
+    },
     addTransaction: (tx) => {
       commit((prev) => {
         let rules = prev.rules
         let categoryId = tx.categoryId
-        if (!categoryId && tx.payee) {
-          categoryId = matchCategory(tx.payee, rules)
-        }
-        if (categoryId && tx.payee) {
-          rules = learnRule(rules, tx.payee, categoryId)
+        if (categoryId && tx.payee && !prev.categories.some((c) => c.name === tx.payee)) {
+          rules = learnRule(rules, tx.payee, categoryId, kindIds(prev, tx.type))
+        } else if (!categoryId && tx.payee) {
+          categoryId = guessCategory(tx.payee, tx.type, prev.categories, rules)
         }
         const next: Transaction = {
           ...tx,
@@ -212,13 +281,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }))
     },
     addAccount: (account) => {
+      const id = account.id || newId()
       commit((prev) => ({
         ...prev,
-        accounts: [
-          ...prev.accounts,
-          { ...account, id: account.id || newId() },
-        ],
+        accounts: [...prev.accounts, { ...account, id }],
       }))
+      return id
     },
     updateAccount: (id, patch) => {
       commit((prev) => ({
@@ -226,69 +294,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         accounts: prev.accounts.map((a) => (a.id === id ? { ...a, ...patch } : a)),
       }))
     },
-    importRows: (accountId, rows, source = 'csv') => {
-      let added = 0
-      let skipped = 0
-      commit((prev) => {
-        const existing = new Set(
-          prev.transactions.filter((t) => t.importHash).map((t) => t.importHash),
-        )
-        let rules = prev.rules
-        const fresh: Transaction[] = []
-        const brokerId = prev.accounts.find((a) => a.kind === 'broker')?.id
-        for (const row of rows) {
-          const amount = Math.abs(row.amount)
-          const classified = classifyOperation(row.payee, row.amount)
-          const hash = importHash({
-            date: row.date,
-            amount: row.amount < 0 ? -amount : amount,
-            payee: row.payee,
-            accountId,
-          })
-          if (existing.has(hash)) {
-            skipped++
-            continue
-          }
-          existing.add(hash)
-          let categoryId: string | undefined
-          if (classified.type !== 'transfer') {
-            categoryId = matchCategory(row.payee, rules)
-            if (categoryId) rules = learnRule(rules, row.payee, categoryId)
-          }
-          const toAccountId =
-            classified.type === 'transfer' &&
-            /брокер/i.test(row.payee) &&
-            classified.transferKind === 'out' &&
-            brokerId &&
-            brokerId !== accountId
-              ? brokerId
-              : undefined
-          fresh.push({
-            id: newId(),
-            date: row.date,
-            amount,
-            type: classified.type,
-            transferKind: classified.transferKind,
-            accountId,
-            toAccountId,
-            payee: row.payee,
-            note: row.note,
-            categoryId,
-            importHash: hash,
-            source,
-          })
-          added++
-        }
-        return {
-          ...prev,
-          rules,
-          transactions: [...fresh, ...prev.transactions],
-          accounts: prev.accounts.map((a) =>
-            a.id === accountId ? { ...a, lastImportAt: new Date().toISOString() } : a,
-          ),
-        }
-      })
-      return { added, skipped }
+    importRows: (accountId, rows, source = 'csv', replaceTotals = true) => {
+      const { data: next, ...res } = applyImport(dataRef.current, accountId, rows, source, replaceTotals)
+      replace(recalcBalances(next))
+      return res
     },
     addSecurity: (s) => {
       commit((prev) => ({
@@ -317,18 +326,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }))
     },
     setCategory: (txId, categoryId) => {
-      commit((prev) => {
-        const tx = prev.transactions.find((t) => t.id === txId)
-        let rules = prev.rules
-        if (tx?.payee) rules = learnRule(rules, tx.payee, categoryId)
-        return {
-          ...prev,
-          rules,
-          transactions: prev.transactions.map((t) =>
-            t.id === txId ? { ...t, categoryId } : t,
-          ),
+      const prev = dataRef.current
+      const tx = prev.transactions.find((t) => t.id === txId)
+      if (!tx) return 0
+      const generic = ['Операция', 'Расход', 'Доход', 'Перевод'].includes(tx.payee)
+      const key = tx.monthlyTotal || generic ? '' : extractPattern(tx.payee)
+      const rules = key && categoryId ? learnRule(prev.rules, tx.payee, categoryId, kindIds(prev, tx.type)) : prev.rules
+      let others = 0
+      const transactions = prev.transactions.map((t) => {
+        if (t.id === txId) return { ...t, categoryId: categoryId || undefined, typeLocked: true }
+        if (
+          key &&
+          categoryId &&
+          !t.monthlyTotal &&
+          t.type === tx.type &&
+          t.categoryId === tx.categoryId &&
+          extractPattern(t.payee) === key
+        ) {
+          others++
+          return { ...t, categoryId }
         }
+        return t
       })
+      replace({ ...prev, rules, transactions })
+      return others
     },
     addCategory: (c) => {
       commit((prev) => ({
@@ -347,11 +368,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     restoreBackup: (raw) => {
       const parsed = parseBackup(raw)
-      setData(recalcBalances(parsed))
+      setMonth(null)
+      replace(recalcBalances(parsed))
     },
     resetDemo: () => {
+      if (realRef.current) return
       localStorage.removeItem('svodka-data-v1')
-      setData(loadData())
+      setMonth(null)
+      replace(loadData())
     },
     markImported: (accountId) => {
       commit((prev) => ({
@@ -517,7 +541,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return { added, skipped, positions: positionsSynced }
     },
     refreshPrices: async () => {
-      const secs = data.securities
+      const secs = dataRef.current.securities
       if (!secs.length) return { updated: 0 }
       const prices = await fetchMoexPrices(
         secs.map((s) => {

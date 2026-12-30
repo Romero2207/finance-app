@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { maybeNotifyAppUpdate } from '../lib/notify'
 import {
   checkForAppUpdate,
-  openUpdateLink,
   snoozeUpdate,
   type RemoteUpdate,
 } from '../lib/updateCheck'
@@ -50,19 +49,10 @@ export function UpdateModal() {
 
   if (!update) return null
 
-  async function onUpdate() {
+  function onUpdate() {
     setBusy(true)
-    try {
-      if (update?.apkUrl) {
-        await openUpdateLink(update.apkUrl)
-        snoozeUpdate(2)
-        setUpdate(null)
-        return
-      }
-      window.location.reload()
-    } finally {
-      setBusy(false)
-    }
+    snoozeUpdate(1)
+    window.location.reload()
   }
 
   function onLater() {
@@ -79,8 +69,7 @@ export function UpdateModal() {
           <span className="update-from">← у вас v{APP_VERSION}</span>
         </h2>
         <p className="hint" style={{ marginTop: 0 }}>
-          Нажми «Установить» — скачается APK, потом открой файл и подтверди установку поверх
-          текущей. Данные на телефоне не пропадут.
+          Нажми «Обновить». Приложение перезагрузится, данные на телефоне останутся.
         </p>
         {update.notes.length > 0 && (
           <ul className="update-notes">
@@ -90,8 +79,8 @@ export function UpdateModal() {
           </ul>
         )}
         <div className="btn-stack" style={{ marginTop: 16 }}>
-          <button type="button" className="btn" disabled={busy} onClick={() => void onUpdate()}>
-            {busy ? 'Скачиваю…' : update.apkUrl ? 'Установить обновление' : 'Обновить'}
+          <button type="button" className="btn" disabled={busy} onClick={onUpdate}>
+            {busy ? 'Обновляю…' : 'Обновить'}
           </button>
           <button type="button" className="btn secondary" disabled={busy} onClick={onLater}>
             Позже

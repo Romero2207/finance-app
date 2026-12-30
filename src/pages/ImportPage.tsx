@@ -1,326 +1,372 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
-import {
-  isBrokerReportText,
-  parseBrokerReport,
-  type ParsedBrokerPosition,
-  type ParsedBrokerTrade,
-} from '../lib/brokerPdf'
-import { parseBankCsv, type ParsedCsvRow } from '../lib/csv'
+import { monthLabel, plural } from '../lib/analysis'
+import { classifyOperation } from '../lib/classify'
+import { newId } from '../lib/id'
+import { countNewRows, guessBank, monthsWithTotals } from '../lib/importer'
 import { formatMoney } from '../lib/money'
-import { extractPdfText } from '../lib/pdfText'
-import { parseTinkoffStatementText } from '../lib/tinkoffPdf'
+import { readStatement, STATEMENT_ACCEPT, takePendingFiles, type Statement } from '../lib/statements'
+import type { Account } from '../types'
+
+const NEW = '__new'
+
+interface Item {
+  id: string
+  name: string
+  size: number
+  statement?: Statement
+  error?: string
+  accountId: string
+  newName: string
+  newBank?: Account['bank']
+  replaceTotals: boolean
+}
+
+interface Done {
+  added: number
+  skipped: number
+  paired: number
+  broker: boolean
+  banks: string[]
+}
+
+const ops = (n: number) => `${n} ${plural(n, 'операция', 'операции', 'операций')}`
+const day = (d: string) => new Date(d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' })
 
 export function ImportPage() {
-  const { data, importRows, importBrokerTrades, addTransaction, importDue, refreshPrices } =
-    useApp()
-  const brokerAccount =
-    data.accounts.find((a) => a.kind === 'broker')?.id || data.accounts[0]?.id || ''
-  const [accountId, setAccountId] = useState(data.accounts[0]?.id || '')
-  const [tab, setTab] = useState<'file' | 'shot'>('file')
-  const [status, setStatus] = useState('')
-  const [mode, setMode] = useState<'bank' | 'broker' | null>(null)
-  const [bankPreview, setBankPreview] = useState<ParsedCsvRow[]>([])
-  const [brokerPreview, setBrokerPreview] = useState<ParsedBrokerTrade[]>([])
-  const [posCount, setPosCount] = useState(0)
-  const [tradeCount, setTradeCount] = useState(0)
-  const bankRef = useRef<ParsedCsvRow[]>([])
-  const brokerTradesRef = useRef<ParsedBrokerTrade[]>([])
-  const brokerPosRef = useRef<ParsedBrokerPosition[]>([])
-  const brokerCashRef = useRef<number | undefined>(undefined)
-  const sourceRef = useRef<'csv' | 'pdf'>('csv')
-  const [shotAmount, setShotAmount] = useState('')
-  const [shotPayee, setShotPayee] = useState('')
+  const { data, addAccount, importRows, importBrokerTrades, refreshPrices, setMonth } = useApp()
+  const [items, setItems] = useState<Item[]>([])
+  const [reading, setReading] = useState(0)
+  const [drag, setDrag] = useState(false)
+  const [done, setDone] = useState<Done | null>(null)
+  const accountsRef = useRef(data.accounts)
 
-  async function onFile(file: File) {
-    setStatus('Читаю…')
-    setBankPreview([])
-    setBrokerPreview([])
-    bankRef.current = []
-    brokerTradesRef.current = []
-    brokerPosRef.current = []
-    brokerCashRef.current = undefined
-    setPosCount(0)
-    setTradeCount(0)
-    setMode(null)
-    try {
-      const name = file.name.toLowerCase()
-      const isPdf = name.endsWith('.pdf') || file.type === 'application/pdf'
+  const cards = data.accounts.filter((a) => a.kind !== 'broker')
 
-      if (isPdf) {
-        const text = await extractPdfText(file)
-        if (isBrokerReportText(text) || /brokerskiy|брокерск/i.test(name)) {
-          const report = parseBrokerReport(text)
-          if (!report.trades.length && !report.positions.length) {
-            throw new Error('В брокерском отчёте не нашёл сделки и позиции')
+  async function addFiles(files: File[]) {
+    if (!files.length) return
+    setDone(null)
+    setReading((n) => n + files.length)
+    for (const file of files) {
+      const base = { id: newId(), name: file.name, size: file.size, replaceTotals: true, newName: '' }
+      let item: Item
+      try {
+        const statement = await readStatement(file)
+        const accounts = accountsRef.current
+        if (statement.kind === 'broker') {
+          item = {
+            ...base,
+            statement,
+            accountId: accounts.find((a) => a.kind === 'broker')?.id || NEW,
+            newName: 'Т-Инвестиции',
           }
-          brokerTradesRef.current = report.trades
-          brokerPosRef.current = report.positions
-          brokerCashRef.current = report.cashRub
-          setBrokerPreview(report.trades.slice(0, 12))
-          setPosCount(report.positions.length)
-          setTradeCount(report.trades.length)
-          setMode('broker')
-          setAccountId(brokerAccount)
-          const cashHint =
-            report.cashRub != null ? ` · кэш ${Math.round(report.cashRub)} ₽` : ''
-          setStatus(
-            `Брокер: ${report.trades.length} сделок · ${report.positions.length} позиций${cashHint}`,
-          )
-          return
+        } else {
+          const guess = guessBank(accounts, file.name, statement.head, statement.source)
+          item = {
+            ...base,
+            statement,
+            accountId: guess.accountId || (guess.name ? NEW : ''),
+            newName: guess.accountId ? '' : guess.name,
+            newBank: guess.bank,
+          }
         }
-        const rows = parseTinkoffStatementText(text)
-        sourceRef.current = 'pdf'
-        if (!rows.length) {
-          throw new Error('Не нашёл операции. Нужна выписка карты или брокерский отчёт Т‑Банка.')
-        }
-        bankRef.current = rows
-        setBankPreview(rows.slice(0, 12))
-        setMode('bank')
-        setStatus(`Карта: ${rows.length} операций`)
-        return
+      } catch (err) {
+        item = { ...base, accountId: '', error: err instanceof Error ? err.message : 'Не получилось прочитать файл.' }
       }
-
-      const rows = parseBankCsv(await file.text())
-      sourceRef.current = 'csv'
-      bankRef.current = rows
-      setBankPreview(rows.slice(0, 12))
-      setMode('bank')
-      setStatus(`CSV: ${rows.length} операций`)
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : 'Ошибка файла')
+      setItems((prev) => (prev.some((p) => p.name === item.name && p.size === item.size) ? prev : [...prev, item]))
+      setReading((n) => n - 1)
     }
   }
 
-  function commitImport() {
-    if (mode === 'broker') {
-      const trades = brokerTradesRef.current
-      const positions = brokerPosRef.current
-      if ((!trades.length && !positions.length) || !accountId) return
-      const cashRub = brokerCashRef.current
-      const res = importBrokerTrades(accountId, { trades, positions, cashRub })
-      setStatus(
-        `Сделки +${res.added} (дублей ${res.skipped}) · позиций ${res.positions}. Тяну цены…`,
+  useEffect(() => {
+    accountsRef.current = data.accounts
+  }, [data.accounts])
+
+  useEffect(() => {
+    const files = takePendingFiles()
+    if (files.length) void addFiles(files)
+  }, [])
+
+  const patch = (id: string, p: Partial<Item>) =>
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...p } : i)))
+  const remove = (id: string) => setItems((prev) => prev.filter((i) => i.id !== id))
+
+  const ready = items.filter((i) => i.statement)
+  const missing = ready.some((i) => {
+    if (!i.statement) return false
+    if (i.accountId && i.accountId !== NEW) return false
+    return !i.newName.trim()
+  })
+
+  function save() {
+    const res: Done = { added: 0, skipped: 0, paired: 0, broker: false, banks: [] }
+    let latest = ''
+    const created = new Map<string, string>()
+
+    const resolve = (item: Item, kind: Account['kind']) => {
+      if (item.accountId && item.accountId !== NEW) return item.accountId
+      const name = item.newName.trim()
+      const key = `${kind}:${name.toLowerCase()}`
+      const cached = created.get(key)
+      if (cached) return cached
+      const existing = accountsRef.current.find(
+        (a) => a.kind === kind && a.name.toLowerCase() === name.toLowerCase(),
       )
-      setBrokerPreview([])
-      setPosCount(0)
-      setTradeCount(0)
-      brokerTradesRef.current = []
-      brokerPosRef.current = []
-      brokerCashRef.current = undefined
-      setMode(null)
-      void refreshPrices()
-        .then((p) =>
-          setStatus(
-            `Готово: позиций ${res.positions}, цен ${p.updated}. Смотрите «Инвест».`,
-          ),
-        )
-        .catch(() =>
-          setStatus(`Позиции ${res.positions}. В «Инвест» нажмите «Цены Мосбиржи».`),
-        )
-      return
+      if (existing) return existing.id
+      const id = addAccount({
+        name,
+        kind,
+        bank: item.newBank || 'other',
+        currency: 'RUB',
+        balance: 0,
+        includeInNetWorth: true,
+        reminderDays: kind === 'broker' ? 14 : 7,
+      })
+      created.set(key, id)
+      res.banks.push(name)
+      accountsRef.current = [...accountsRef.current, { id, name, kind, bank: item.newBank || 'other', currency: 'RUB', balance: 0, includeInNetWorth: true, reminderDays: 7 }]
+      return id
     }
-    const rows = bankRef.current
-    if (!rows.length || !accountId) return
-    const res = importRows(accountId, rows, sourceRef.current)
-    setStatus(`+${res.added} · дублей ${res.skipped}`)
-    setBankPreview([])
-    bankRef.current = []
-    setMode(null)
+
+    for (const i of ready) {
+      const st = i.statement!
+      if (st.kind === 'broker') {
+        importBrokerTrades(resolve(i, 'broker'), st.report)
+        res.broker = true
+        continue
+      }
+      const accountId = resolve(i, 'card')
+      const r = importRows(accountId, st.rows, st.source, i.replaceTotals)
+      res.added += r.added
+      res.skipped += r.skipped
+      res.paired += r.pairedTransfers
+      for (const row of st.rows) if (row.date.slice(0, 7) > latest) latest = row.date.slice(0, 7)
+    }
+    if (latest) setMonth(latest)
+    if (res.broker) void refreshPrices().catch(() => undefined)
+    setItems([])
+    setDone(res)
   }
 
-  function onScreenshot(e: FormEvent) {
-    e.preventDefault()
-    const value = Number(shotAmount.replace(',', '.'))
-    if (!value || !accountId) return
-    addTransaction({
-      date: new Date().toISOString(),
-      amount: Math.abs(value),
-      type: 'expense',
-      accountId,
-      payee: shotPayee || 'Скрин',
-      source: 'screenshot',
-    })
-    setShotAmount('')
-    setShotPayee('')
-    setStatus('Сохранено')
-  }
+  const picker = (label: string, cls: string) => (
+    <label className={`${cls} file-btn`}>
+      {label}
+      <input
+        type="file"
+        multiple
+        accept={STATEMENT_ACCEPT}
+        className="sr-only"
+        onChange={(e) => {
+          const files = [...(e.target.files || [])]
+          e.target.value = ''
+          void addFiles(files)
+        }}
+      />
+    </label>
+  )
+
+  const bankPicker = (i: Item, broker: boolean) => (
+    <div className="grow">
+      <label className="sr-only" htmlFor={`acc-${i.id}`}>Банк для {i.name}</label>
+      <select
+        id={`acc-${i.id}`}
+        className={`bank-select${i.accountId ? '' : ' need'}`}
+        value={i.accountId}
+        onChange={(e) => patch(i.id, { accountId: e.target.value, newName: e.target.value === NEW ? i.newName : '' })}
+      >
+        <option value="" disabled>Выберите банк</option>
+        {(broker ? data.accounts.filter((a) => a.kind === 'broker') : cards).map((a) => (
+          <option key={a.id} value={a.id}>{a.name}</option>
+        ))}
+        <option value={NEW}>{broker ? 'Добавить брокерский счёт' : 'Добавить банк'}</option>
+      </select>
+      {i.accountId === NEW && (
+        <label className="field new-bank">
+          <span>{broker ? 'Название счёта' : 'Название банка'}</span>
+          <input
+            value={i.newName}
+            placeholder={broker ? 'Т-Инвестиции' : 'Сбер'}
+            onChange={(e) => patch(i.id, { newName: e.target.value })}
+          />
+        </label>
+      )}
+      {i.accountId === NEW && i.newName.trim() && (
+        <p className="hint">При сохранении появится новый счёт «{i.newName.trim()}».</p>
+      )}
+      <div className="file-name muted">{i.name}</div>
+    </div>
+  )
 
   return (
-    <>
+    <div
+      className={drag ? 'drop-active' : undefined}
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDrag(true)
+      }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDrag(false)
+        void addFiles([...e.dataTransfer.files])
+      }}
+    >
       <header className="page-head">
-        <h1>Импорт</h1>
+        <h1>{ready.length ? 'Проверьте выписки' : 'Добавить данные'}</h1>
       </header>
 
-      {importDue.length > 0 && (
-        <div className="banner">
-          <span>{importDue.map((a) => a.name).join(', ')}</span>
-          <span className="pill-tag">пора</span>
-        </div>
-      )}
-
-      <div className="seg orange">
-        <button
-          type="button"
-          className={tab === 'file' ? 'active' : ''}
-          onClick={() => setTab('file')}
-        >
-          Файл
-        </button>
-        <button
-          type="button"
-          className={tab === 'shot' ? 'active' : ''}
-          onClick={() => setTab('shot')}
-        >
-          Скрин
-        </button>
-      </div>
-
-      {tab === 'file' ? (
-        <>
-          <div className="sheet">
-            <p className="hint" style={{ marginTop: 0 }}>
-              Карта: выписка PDF/CSV. Брокер: «Брокерский отчёт» PDF из Т‑Инвестиций.
+      {done && (
+        <section className="card done" role="status">
+          <h2>
+            {done.added
+              ? `Добавлено: ${ops(done.added)}`
+              : done.broker
+                ? 'Портфель обновлён'
+                : 'Все эти операции уже были загружены'}
+          </h2>
+          {done.banks.length > 0 && (
+            <p className="hint">
+              Добавлен{done.banks.length > 1 ? 'ы' : ''} {done.banks.length > 1 ? 'счета' : 'счёт'}: {done.banks.join(', ')}.
             </p>
-            <div className="field">
-              <label>Счёт</label>
-              <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                {data.accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                    {a.kind === 'broker' ? ' (брокер)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>PDF или CSV</label>
-              <input
-                type="file"
-                accept=".pdf,.csv,application/pdf,text/csv"
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  if (f) void onFile(f)
-                }}
-              />
-            </div>
-            {status && <p className="hint">{status}</p>}
-          </div>
-
-          {bankPreview.length > 0 && (
-            <>
-              <section className="section">
-                <div className="section-head">
-                  <h2>Превью карты</h2>
-                </div>
-                <div className="group">
-                  {bankPreview.map((r, i) => (
-                    <div className="row" key={`${r.date}-${i}`}>
-                      <div className="row-body">
-                        <div className="row-title">{r.payee}</div>
-                        <div className="row-sub">
-                          {new Date(r.date).toLocaleDateString('ru-RU')}
-                        </div>
-                      </div>
-                      <div className={`row-amount money ${r.amount < 0 ? '' : 'pos'}`}>
-                        {formatMoney(r.amount)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-              <div className="btn-stack">
-                <button type="button" className="btn" onClick={commitImport}>
-                  Загрузить
-                </button>
-              </div>
-            </>
           )}
-
-          {(brokerPreview.length > 0 || posCount > 0) && mode === 'broker' && (
-            <>
-              <section className="section">
-                <div className="section-head">
-                  <h2>Портфель по отчёту</h2>
-                </div>
-                <div className="sheet" style={{ marginBottom: 12 }}>
-                  <p className="hint" style={{ margin: 0 }}>
-                    Позиций в разделе 3.1: <strong>{posCount}</strong>. Сделок за период:{' '}
-                    <strong>{tradeCount}</strong>. Подтянем весь остаток бумаг, не только сделки.
-                  </p>
-                </div>
-                {brokerPreview.length > 0 && (
-                  <div className="group">
-                    {brokerPreview.map((t, i) => (
-                      <div className="row" key={`${t.importKey}-${i}`}>
-                        <div className="row-body">
-                          <div className="row-title">
-                            {t.side === 'buy' ? 'Покупка' : 'Продажа'} {t.ticker}
-                          </div>
-                          <div className="row-sub">
-                            {new Date(t.date).toLocaleDateString('ru-RU')} · {t.quantity} шт ·{' '}
-                            {t.name}
-                          </div>
-                        </div>
-                        <div className="row-amount money">{formatMoney(t.dealSum)}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-              <div className="btn-stack">
-                <button type="button" className="btn" onClick={commitImport}>
-                  В портфель
-                </button>
-              </div>
-            </>
+          {done.added > 0 && done.skipped > 0 && <p className="hint">Уже были загружены раньше: {done.skipped}.</p>}
+          {done.paired > 0 && (
+            <p className="hint">
+              Найдено переводов между своими счетами: {done.paired}. В расходы они не попали.
+            </p>
           )}
-        </>
-      ) : (
-        <form onSubmit={onScreenshot}>
-          <div className="sheet">
-            <div className="field">
-              <label>Фото</label>
-              <input type="file" accept="image/*" capture="environment" />
-            </div>
-            <div className="field">
-              <label>Сумма</label>
-              <input
-                className="amount-input"
-                inputMode="decimal"
-                value={shotAmount}
-                onChange={(e) => setShotAmount(e.target.value)}
-                placeholder="0"
-                required
-              />
-            </div>
-            <div className="field">
-              <label>Счёт</label>
-              <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                {data.accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>Место</label>
-              <input
-                value={shotPayee}
-                onChange={(e) => setShotPayee(e.target.value)}
-                placeholder="Магнит"
-              />
-            </div>
-            {status && <p className="hint">{status}</p>}
-          </div>
+          {done.broker && done.added > 0 && <p className="hint">Портфель тоже обновлён.</p>}
           <div className="btn-stack">
-            <button className="btn" type="submit">
-              Сохранить
-            </button>
+            <Link className="btn" to={done.broker && !done.added ? '/portfolio' : '/'}>
+              {done.broker && !done.added ? 'Открыть инвестиции' : 'Посмотреть итоги'}
+            </Link>
           </div>
-        </form>
+        </section>
       )}
-    </>
+
+      {items.map((i) => {
+        const st = i.statement
+        const close = (
+          <button type="button" className="icon-btn plain" aria-label={`Убрать ${i.name}`} onClick={() => remove(i.id)}>
+            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        )
+        if (!st) {
+          return (
+            <section className="card file-card error" key={i.id}>
+              <div className="card-head">
+                <strong className="file-name">{i.name}</strong>
+                {close}
+              </div>
+              <p className="hint">{i.error}</p>
+            </section>
+          )
+        }
+        if (st.kind === 'broker') {
+          return (
+            <section className="card file-card" key={i.id}>
+              <div className="card-head">
+                {bankPicker(i, true)}
+                {close}
+              </div>
+              <p>
+                Бумаг в портфеле: {st.report.positions.length}. Сделок за период: {st.report.trades.length}.
+                {st.report.cashRub != null && ` Свободные деньги: ${formatMoney(st.report.cashRub)}.`}
+              </p>
+            </section>
+          )
+        }
+
+        const dates = st.rows.map((r) => r.date).sort()
+        let inc = 0
+        let exp = 0
+        for (const r of st.rows) {
+          const t = classifyOperation(r.payee, r.amount).type
+          if (t === 'income') inc += r.amount
+          if (t === 'expense') exp -= r.amount
+        }
+        const known = i.accountId && i.accountId !== NEW ? i.accountId : ''
+        const fresh = known ? countNewRows(data, known, st.rows) : st.rows.length
+        const overlap = known && fresh ? monthsWithTotals(data, known, st.rows) : []
+        return (
+          <section className="card file-card" key={i.id}>
+            <div className="card-head">
+              {bankPicker(i, false)}
+              {close}
+            </div>
+            <p className="muted">
+              {day(dates[0])} – {day(dates[dates.length - 1])} · {ops(st.rows.length)}
+            </p>
+            <div className="file-sums">
+              <div><span className="muted">Пришло</span><strong className="money pos">{formatMoney(inc)}</strong></div>
+              <div><span className="muted">Ушло</span><strong className="money">{formatMoney(exp)}</strong></div>
+            </div>
+            {fresh < st.rows.length && (
+              <p className="hint">
+                {fresh === 0
+                  ? 'Эта выписка уже загружена, повторно ничего не добавится.'
+                  : `Новых операций: ${fresh}. Остальные уже загружены.`}
+              </p>
+            )}
+            {overlap.length > 0 && (
+              <label className="check">
+                <input type="checkbox" checked={i.replaceTotals} onChange={(e) => patch(i.id, { replaceTotals: e.target.checked })} />
+                <span>
+                  Заменить итоги, введённые вручную за {overlap.map((m) => monthLabel(m).toLowerCase()).join(', ')},
+                  чтобы суммы не задвоились
+                </span>
+              </label>
+            )}
+            <details>
+              <summary>Посмотреть операции</summary>
+              <div className="preview">
+                {st.rows.slice(0, 50).map((r, k) => (
+                  <div className="preview-row" key={k}>
+                    <span>{r.payee}</span>
+                    <span className={`money${r.amount > 0 ? ' pos' : ''}`}>{formatMoney(r.amount)}</span>
+                  </div>
+                ))}
+                {st.rows.length > 50 && <p className="hint">И ещё {st.rows.length - 50}.</p>}
+              </div>
+            </details>
+          </section>
+        )
+      })}
+
+      {reading > 0 && <p className="hint" role="status">Читаю файлы…</p>}
+
+      {ready.length > 0 ? (
+        <div className="btn-stack">
+          {missing && <p className="hint">Выберите банк или укажите название нового.</p>}
+          <button type="button" className="btn" disabled={missing || reading > 0} onClick={save}>
+            Сохранить
+          </button>
+          {picker('Добавить ещё выписку', 'btn secondary')}
+        </div>
+      ) : (
+        <>
+          <section className="card dropzone">
+            <h2>Выписки из банков</h2>
+            <p className="muted">
+              Можно выбрать несколько файлов сразу. Если банка ещё нет, «Сводка» предложит его добавить.
+              Подойдут PDF и CSV Т-Банка, брокерский отчёт Т-Инвестиций и CSV других банков.
+            </p>
+            {picker(done ? 'Загрузить ещё' : 'Выбрать файлы', done ? 'btn secondary' : 'btn')}
+          </section>
+          <section className="card">
+            <h2>Без выписки</h2>
+            <p className="muted">
+              Впишите итоги за месяц по каждому банку, как в таблице. Это удобно, если выписка не
+              читается, например PDF Яндекс Банка.
+            </p>
+            <div className="btn-stack">
+              <Link className="btn secondary" to="/totals">Ввести итоги за месяц</Link>
+              <Link className="btn ghost" to="/transactions/new">Добавить одну операцию</Link>
+            </div>
+          </section>
+        </>
+      )}
+    </div>
   )
 }

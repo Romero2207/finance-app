@@ -19,6 +19,8 @@ export interface Category {
   name: string
   kind: 'expense' | 'income'
   color: string
+  /** Обязательная трата (жильё, продукты и т.п.) */
+  essential?: boolean
 }
 
 export interface Transaction {
@@ -35,6 +37,10 @@ export interface Transaction {
   note?: string
   importHash?: string
   source?: 'manual' | 'csv' | 'pdf' | 'screenshot'
+  /** Итог за месяц, введённый вручную одной суммой */
+  monthlyTotal?: boolean
+  /** Пользователь сам выбрал тип операции — автоопределение его не меняет */
+  typeLocked?: boolean
 }
 
 export interface CategoryRule {

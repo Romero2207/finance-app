@@ -1,3 +1,4 @@
+import { ensureCategories, guessCategory } from '../lib/categories'
 import { reclassifyTransaction } from '../lib/classify'
 import type { AppData } from '../types'
 import { createSeedData } from './seed'
@@ -5,17 +6,26 @@ import { createSeedData } from './seed'
 const KEY = 'svodka-data-v1'
 
 function migrate(data: AppData): AppData {
+  const categories = ensureCategories(data.categories || [])
+  const rules = data.rules || []
   return {
     ...data,
+    categories,
+    rules,
     transactions: data.transactions.map((tx) => {
       const fixed = reclassifyTransaction(tx)
-      if (fixed.type === tx.type && fixed.transferKind === tx.transferKind) return tx
-      return {
-        ...tx,
-        type: fixed.type,
-        transferKind: fixed.transferKind,
-        categoryId: fixed.type === 'transfer' ? undefined : tx.categoryId,
+      let categoryId = fixed.type === 'transfer' ? undefined : tx.categoryId
+      if (!categoryId && !tx.monthlyTotal && !tx.typeLocked) {
+        categoryId = guessCategory(tx.payee, fixed.type, categories, rules, tx.note)
       }
+      if (
+        fixed.type === tx.type &&
+        fixed.transferKind === tx.transferKind &&
+        categoryId === tx.categoryId
+      ) {
+        return tx
+      }
+      return { ...tx, type: fixed.type, transferKind: fixed.transferKind, categoryId }
     }),
   }
 }

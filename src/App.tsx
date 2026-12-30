@@ -9,6 +9,7 @@ import { HomePage } from './pages/Home'
 import { ImportPage } from './pages/ImportPage'
 import { PortfolioPage } from './pages/Portfolio'
 import { SettingsPage } from './pages/Settings'
+import { TotalsPage } from './pages/TotalsPage'
 import { NewTransactionPage, TransactionsPage } from './pages/Transactions'
 
 export default function App() {
@@ -24,6 +25,7 @@ export default function App() {
               <Route path="transactions" element={<TransactionsPage />} />
               <Route path="transactions/new" element={<NewTransactionPage />} />
               <Route path="import" element={<ImportPage />} />
+              <Route path="totals" element={<TotalsPage />} />
               <Route path="portfolio" element={<PortfolioPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="auth" element={<AuthPage />} />

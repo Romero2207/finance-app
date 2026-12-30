@@ -16,7 +16,7 @@ export function PortfolioPage() {
 
   async function onRefreshPrices() {
     setPricesLoading(true)
-    setPriceStatus('Тяну цены (акции + облигации, до ~30 сек)…')
+    setPriceStatus('Загружаю цены, это может занять до 30 секунд…')
     try {
       const res = await refreshPrices()
       const stillZero = holdings.filter((h) => !h.lastPrice).length
@@ -85,13 +85,13 @@ export function PortfolioPage() {
   return (
     <>
       <header className="page-head">
-        <h1>Инвест</h1>
+        <h1>Инвестиции</h1>
         {mode === 'list' ? (
-          <button type="button" className="icon-btn accent" onClick={() => setMode('trade')}>
+          <button type="button" className="icon-btn accent" onClick={() => setMode('trade')} aria-label="Добавить сделку">
             +
           </button>
         ) : (
-          <button type="button" className="icon-btn" onClick={() => setMode('list')}>
+          <button type="button" className="icon-btn" onClick={() => setMode('list')} aria-label="Назад">
             ←
           </button>
         )}
@@ -108,11 +108,11 @@ export function PortfolioPage() {
                 <strong className="money">{formatMoney(portfolio.market)}</strong>
               </div>
               <div className="balance-meta-item">
-                <span>Кэш</span>
+                <span>Свободные деньги</span>
                 <strong className="money">{formatMoney(brokerCash)}</strong>
               </div>
               <div className="balance-meta-item">
-                <span>Результат</span>
+                <span>Прибыль</span>
                 <strong className={`money ${portfolio.pnl >= 0 ? 'pos' : 'neg'}`}>
                   {formatSigned(portfolio.pnl)}
                 </strong>
@@ -120,20 +120,20 @@ export function PortfolioPage() {
             </div>
           </section>
 
-          <div className="btn-row" style={{ marginBottom: 16 }}>
+          <div className="btn-row three" style={{ marginBottom: 16 }}>
             <button
               type="button"
               className="btn"
               disabled={pricesLoading || !holdings.length}
               onClick={() => void onRefreshPrices()}
             >
-              {pricesLoading ? 'Цены…' : 'Цены Мосбиржи'}
+              {pricesLoading ? 'Цены…' : 'Обновить цены'}
             </button>
             <button type="button" className="btn secondary" onClick={() => setMode('paper')}>
-              Бумага
+              Добавить бумагу
             </button>
             <button type="button" className="btn secondary" onClick={() => setMode('trade')}>
-              Сделка
+              Добавить сделку
             </button>
           </div>
           {priceStatus && <p className="hint">{priceStatus}</p>}

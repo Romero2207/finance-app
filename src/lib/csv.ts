@@ -37,7 +37,7 @@ function detectSep(header: string): string {
 
 function toIsoDate(raw: string): string | null {
   const s = raw.trim()
-  const m1 = s.match(/^(\d{2})\.(\d{2})\.(\d{2}|\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/)
+  const m1 = s.match(/^(\d{2})\.(\d{2})\.(\d{4}|\d{2})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/)
   if (m1) {
     const [, d, mo, yRaw, hh = '12', mm = '00'] = m1
     const y = yRaw.length === 2 ? `20${yRaw}` : yRaw
@@ -67,7 +67,8 @@ export function parseBankCsv(text: string): ParsedCsvRow[] {
   const headers = splitCsvLine(lines[0], sep)
 
   const dateIdx = findCol(headers, ['дата операции', 'дата платежа', 'date', 'дата'])
-  const amountIdx = findCol(headers, ['сумма операции', 'сумма платежа', 'amount', 'сумма'])
+  // «Сумма платежа» у Т-Банка всегда в рублях, даже для покупок в валюте.
+  const amountIdx = findCol(headers, ['сумма платежа', 'сумма операции', 'amount', 'сумма'])
   const payeeIdx = findCol(headers, [
     'описание',
     'merchant',
